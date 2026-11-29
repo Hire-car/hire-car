@@ -11,6 +11,8 @@ export const metadata = {
   alternates: { canonical: "/categories" },
 };
 
+export const revalidate = 3600;
+
 export default async function CategoriesPage() {
   const categories = await getCategoryCounts();
   const totalVehicles = categories.reduce((sum, c) => sum + c.count, 0);

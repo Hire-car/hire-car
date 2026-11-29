@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState, useMemo } from "react";
+import { useRef, useState, useMemo, useEffect } from "react";
 import {
   Send,
   MessageCircle,
@@ -15,6 +15,7 @@ import {
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Turnstile } from "@marsidev/react-turnstile";
+import { createBrowserClient } from "@supabase/ssr";
 import { scrollIntoViewAndFocus } from "@/lib/form-utils";
 import { normalizeAustralianPhone } from "@/lib/phone/normalize";
 
@@ -77,6 +78,35 @@ export function EnquiryWidget({
   const [honeypot, setHoneypot] = useState("");
   const [turnstileToken, setTurnstileToken] = useState("");
   const [licenseConfirmed, setLicenseConfirmed] = useState(false);
+
+  // Client-side profile hydration for static/ISR cached pages
+  useEffect(() => {
+    if (userProfile?.name && userProfile?.email) return;
+    try {
+      const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
+      const key = process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY;
+      if (!url || !key) return;
+      const supabase = createBrowserClient(url, key);
+      supabase.auth.getUser().then(({ data }) => {
+        if (data?.user) {
+          if (!email && data.user.email) setEmail(data.user.email);
+          supabase
+            .from("profiles")
+            .select("full_name, phone")
+            .eq("id", data.user.id)
+            .maybeSingle()
+            .then(({ data: profile }) => {
+              if (profile) {
+                if (!name && profile.full_name) setName(profile.full_name);
+                if (!phone && profile.phone) setPhone(profile.phone);
+              }
+            });
+        }
+      });
+    } catch {
+      // Ignore background hydration failures
+    }
+  }, [userProfile, name, email, phone]);
 
   const endDateRef = useRef<HTMLInputElement>(null);
   const messageRef = useRef<HTMLTextAreaElement>(null);

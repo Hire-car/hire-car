@@ -5,6 +5,34 @@ import { isAllowlistedAdminEmail } from "@/lib/security/admin-allowlist";
 import { redirectWithCookies as baseRedirectWithCookies } from "@/lib/security/cookies";
 
 export async function middleware(request: NextRequest) {
+  const path = request.nextUrl.pathname;
+
+  // Strict SEO canonical lowercasing for programmatic routes
+  if (
+    (path.startsWith("/locations/") || path.startsWith("/categories/") || path.startsWith("/cars/")) &&
+    path !== path.toLowerCase()
+  ) {
+    const redirectUrl = request.nextUrl.clone();
+    redirectUrl.pathname = path.toLowerCase();
+    return NextResponse.redirect(redirectUrl, 301); // 301 Permanent Redirect for SEO
+  }
+
+  const isAdminRoute =
+    path.startsWith("/admin") && !path.startsWith("/admin-login");
+
+  const isProtectedRoute =
+    path.startsWith("/customer") ||
+    path === "/vendor" ||
+    path.startsWith("/vendor/") ||
+    path.startsWith("/messages") ||
+    isAdminRoute;
+
+  // FAST-PATH: Return immediately for public pages, static assets, and unauthenticated routes.
+  // Avoids instantiating Supabase clients or parsing cookies on public traffic.
+  if (!isProtectedRoute) {
+    return NextResponse.next({ request });
+  }
+
   let response = NextResponse.next({
     request,
   });
@@ -35,34 +63,6 @@ export async function middleware(request: NextRequest) {
       },
     },
   });
-
-  const path = request.nextUrl.pathname;
-
-  // Strict SEO canonical lowercasing for programmatic routes
-  if (
-    (path.startsWith("/locations/") || path.startsWith("/categories/") || path.startsWith("/cars/")) &&
-    path !== path.toLowerCase()
-  ) {
-    const redirectUrl = request.nextUrl.clone();
-    redirectUrl.pathname = path.toLowerCase();
-    return redirectWithCookies(redirectUrl, 301); // 301 Permanent Redirect for SEO
-  }
-
-  const isAdminRoute =
-    path.startsWith("/admin") && !path.startsWith("/admin-login");
-
-  const isProtectedRoute =
-    path.startsWith("/customer") ||
-    path === "/vendor" ||
-    path.startsWith("/vendor/") ||
-    path.startsWith("/messages") ||
-    isAdminRoute;
-
-  // OPTIMIZATION: Skip expensive auth checks on public pages
-  // This drastically improves TTFB for static marketing and SEO pages
-  if (!isProtectedRoute) {
-    return response;
-  }
 
   const {
     data: { user },

@@ -33,6 +33,8 @@ function formatFallbackSuburbName(slug: string) {
     .join(" ");
 }
 
+export const revalidate = 3600;
+
 export async function generateMetadata({
   params,
 }: {

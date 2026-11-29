@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import Link from "next/link";
 import { MotionScroll } from "@/components/motion-scroll";
 import {
@@ -137,6 +137,18 @@ const TRUST_ITEMS = [
 
 export function PricingContent() {
   const [annual, setAnnual] = useState(false);
+
+  useEffect(() => {
+    try {
+      const cached = localStorage.getItem("hirecar_user_context");
+      if (cached) {
+        const parsed = JSON.parse(cached);
+        if (parsed.isVendor) {
+          window.location.replace("/vendor/billing");
+        }
+      }
+    } catch {}
+  }, []);
 
   return (
     <div className="min-h-screen bg-slate-50 selection:bg-[#ea580c]/30 selection:text-[#ea580c] font-sans">

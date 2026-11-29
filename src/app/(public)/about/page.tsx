@@ -7,6 +7,8 @@ export const metadata = {
   description: "Learn about Hire Car's mission to solve the rental monopoly and connect customers directly with verified, independent car rental operators across Australia.",
 };
 
+export const dynamic = "force-static";
+
 export default function AboutPage() {
   return (
     <>

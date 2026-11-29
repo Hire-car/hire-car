@@ -6,7 +6,6 @@ import { SiteHeader } from "@/components/server-site-header";
 import { SiteFooter } from "@/components/site-footer";
 import { SimilarVehicles } from "@/components/similar-vehicles";
 import { createAdminClient } from "@/lib/supabase/admin";
-import { getCurrentUser } from "@/lib/security/auth";
 import { getCachedVehicleDetails, getCachedVehicleMetadata } from "@/lib/data/public";
 import { EnquiryWidget } from "@/components/enquiry-widget";
 import { ImageGallery } from "@/components/image-gallery";
@@ -18,9 +17,7 @@ import { StickyCtaNotifier } from "@/components/sticky-cta-notifier";
 import { Card, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { headers } from "next/headers";
-import { after } from "next/server";
-import { hashIpForStorage } from "@/lib/security/rate-limit";
+import { VehicleViewTracker } from "@/components/vehicle-view-tracker";
 import type { Metadata } from "next";
 import {
   cityToSlug,
@@ -34,7 +31,7 @@ import {
 } from "@/lib/seo";
 import { resolveGalleryImages, buildStorageUrl, getVehicleImages } from "@/lib/image-utils";
 
-export const dynamic = "force-dynamic";
+export const revalidate = 3600;
 
 export async function generateMetadata({
   params,
@@ -104,54 +101,9 @@ export default async function VehicleDetailPage({
   if (decodedSlug !== vehicle.slug) {
     redirect(`/cars/${vehicle.slug}`);
   }
-  const supabase = createAdminClient();
-
-  // Parallelise user auth + request headers — both are needed before render
-  const [user, headersList] = await Promise.all([
-    getCurrentUser(),
-    headers(),
-  ]);
-
-  // Profile fetch only when logged in; fire it concurrently with the view log.
-  const profilePromise = user
-    ? supabase
-        .from("profiles")
-        .select("full_name, email, phone")
-        .eq("id", user.id)
-        .single()
-    : Promise.resolve({ data: null });
-
-  // Background execution: scheduled via after() so it runs after response
-  // streaming without blocking render, while ensuring the serverless execution
-  // context stays alive until logging finishes.
-  const ip = headersList.get("x-forwarded-for") || headersList.get("x-real-ip") || "127.0.0.1";
-  const ipHash = hashIpForStorage(ip);
-  const vehicleId = vehicle.id;
-  const currentUserId = user?.id || null;
-
-  after(async () => {
-    try {
-      await supabase.rpc("increment_vehicle_view", {
-        p_vehicle_id: vehicleId,
-        p_ip_hash: ipHash,
-        p_user_id: currentUserId,
-      });
-    } catch (err: unknown) {
-      console.error("Failed to log view in background:", err);
-    }
-  });
-
-  let userProfile = null;
-  if (user) {
-    const { data: profile } = await profilePromise;
-    if (profile) {
-      userProfile = {
-        name: profile.full_name || "",
-        email: profile.email || "",
-        phone: profile.phone || "",
-      };
-    }
-  }
+  // User authentication and profile hydration are handled client-side in EnquiryWidget and ReviewSection
+  // to allow this vehicle detail page to be served from Edge CDN cache via ISR (1h).
+  // Vehicle view counts are incremented via VehicleViewTracker from real user browsers.
 
   // Cast related records
   type OrgRecord = { id: string; name: string; slug: string; status: string; verified_at: string | null };
@@ -234,6 +186,7 @@ export default async function VehicleDetailPage({
         dangerouslySetInnerHTML={{ __html: serializeSchemas(jsonLd) }}
       />
       <SiteHeader />
+      <VehicleViewTracker vehicleId={vehicle.id} />
 
       <main className="mx-auto max-w-7xl px-4 py-8 pb-28 lg:pb-8 sm:px-6 lg:px-8">
         {/* Breadcrumb */}
@@ -460,8 +413,8 @@ export default async function VehicleDetailPage({
                     <EnquiryWidget
                       vehicleId={vehicle.id}
                       vendorId={vehicle.organization_id}
-                      isLoggedIn={!!user}
-                      userProfile={userProfile}
+                      isLoggedIn={false}
+                      userProfile={null}
                       instantBook={vehicle.instant_book}
                       pricePerDay={vehicle.price_per_day_aud}
                       offerPrice={offerPrice}
@@ -555,8 +508,8 @@ export default async function VehicleDetailPage({
                   organizationId={vehicle.organization_id}
                   vehicleId={vehicle.id}
                   initialReviews={safeReviews}
-                  isLoggedIn={!!user}
-                  userName={userProfile?.name}
+                  isLoggedIn={false}
+                  userName={undefined}
                 />
               </CardContent>
             </Card>
