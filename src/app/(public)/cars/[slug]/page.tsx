@@ -101,11 +101,9 @@ export default async function VehicleDetailPage({
   if (decodedSlug !== vehicle.slug) {
     redirect(`/cars/${vehicle.slug}`);
   }
-  // User authentication and profile hydration are handled client-side in EnquiryWidget
+  // User authentication and profile hydration are handled client-side in EnquiryWidget and ReviewSection
   // to allow this vehicle detail page to be served from Edge CDN cache via ISR (1h).
   // Vehicle view counts are incremented via VehicleViewTracker from real user browsers.
-  const user = null;
-  const userProfile = null;
 
   // Cast related records
   type OrgRecord = { id: string; name: string; slug: string; status: string; verified_at: string | null };
@@ -415,8 +413,8 @@ export default async function VehicleDetailPage({
                     <EnquiryWidget
                       vehicleId={vehicle.id}
                       vendorId={vehicle.organization_id}
-                      isLoggedIn={!!user}
-                      userProfile={userProfile}
+                      isLoggedIn={false}
+                      userProfile={null}
                       instantBook={vehicle.instant_book}
                       pricePerDay={vehicle.price_per_day_aud}
                       offerPrice={offerPrice}
@@ -510,8 +508,8 @@ export default async function VehicleDetailPage({
                   organizationId={vehicle.organization_id}
                   vehicleId={vehicle.id}
                   initialReviews={safeReviews}
-                  isLoggedIn={!!user}
-                  userName={userProfile?.name}
+                  isLoggedIn={false}
+                  userName={undefined}
                 />
               </CardContent>
             </Card>

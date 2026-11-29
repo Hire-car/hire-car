@@ -1,7 +1,8 @@
 "use client";
 
 import Link from "next/link";
-import { useState } from "react";
+import { useState, useEffect } from "react";
+import { createBrowserClient } from "@supabase/ssr";
 import { StarRating } from "./star-rating";
 
 interface Review {
@@ -26,6 +27,36 @@ export default function ReviewSection({ organizationId, vehicleId, initialReview
   const [message, setMessage] = useState<{ type: "success" | "error"; text: string } | null>(null);
   const [showForm, setShowForm] = useState(false);
   const [selectedRating, setSelectedRating] = useState(0);
+
+  const [authStatus, setAuthStatus] = useState<{ isLoggedIn: boolean; userName?: string }>({
+    isLoggedIn: !!isLoggedIn,
+    userName,
+  });
+
+  useEffect(() => {
+    if (isLoggedIn) return;
+    try {
+      const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
+      const key = process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY;
+      if (!url || !key) return;
+      const supabase = createBrowserClient(url, key);
+      supabase.auth.getUser().then(({ data }) => {
+        if (data?.user) {
+          supabase
+            .from("profiles")
+            .select("full_name")
+            .eq("id", data.user.id)
+            .maybeSingle()
+            .then(({ data: profile }) => {
+              setAuthStatus({
+                isLoggedIn: true,
+                userName: profile?.full_name || undefined,
+              });
+            });
+        }
+      });
+    } catch {}
+  }, [isLoggedIn]);
 
   async function handleSubmit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
@@ -103,7 +134,7 @@ export default function ReviewSection({ organizationId, vehicleId, initialReview
             </span>
           )}
         </h2>
-          {isLoggedIn ? (
+          {authStatus.isLoggedIn ? (
             <button
               onClick={() => setShowForm(!showForm)}
               className="rounded-md bg-slate-950 px-4 py-2 text-sm font-medium text-white hover:bg-slate-800"
@@ -142,9 +173,9 @@ export default function ReviewSection({ organizationId, vehicleId, initialReview
                 type="text"
                 name="customerName"
                 required
-                defaultValue={userName || ""}
-                readOnly={!!userName}
-                className={`mt-1 block w-full rounded-md border-slate-300 shadow-sm focus:border-amber-500 focus:ring-amber-500 sm:text-sm ${userName ? 'bg-slate-100 text-slate-500' : ''}`}
+                defaultValue={authStatus.userName || ""}
+                readOnly={!!authStatus.userName}
+                className={`mt-1 block w-full rounded-md border-slate-300 shadow-sm focus:border-amber-500 focus:ring-amber-500 sm:text-sm ${authStatus.userName ? 'bg-slate-100 text-slate-500' : ''}`}
                 placeholder="e.g. John Doe"
               />
             </label>
