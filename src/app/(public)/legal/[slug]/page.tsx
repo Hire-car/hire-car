@@ -16,10 +16,6 @@ type Policy = {
 
 const updatedAt = "5 June 2026";
 
-export function generateStaticParams() {
-  return Object.keys(policies).map((slug) => ({ slug }));
-}
-
 export const revalidate = 3600;
 
 const policies: Record<string, Policy> = {
