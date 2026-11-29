@@ -11,6 +11,8 @@ export const metadata = {
   alternates: { canonical: "/locations" },
 };
 
+export const revalidate = 3600;
+
 const CITY_EMOJI: Record<string, string> = {
   Sydney: "🌉",
   Melbourne: "☕",

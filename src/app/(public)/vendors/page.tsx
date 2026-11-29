@@ -11,6 +11,8 @@ export const metadata = {
   alternates: { canonical: "/vendors" },
 };
 
+export const revalidate = 3600;
+
 export default async function VendorsDirectoryPage() {
   const supabase = createAdminClient();
 

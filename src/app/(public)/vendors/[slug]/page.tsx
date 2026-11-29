@@ -58,6 +58,8 @@ type VendorData = {
 };
 
 // ── Metadata ───────────────────────────────────────────────────────────────
+export const revalidate = 3600;
+
 export async function generateMetadata({
   params,
 }: {

@@ -14,19 +14,27 @@ export async function GET(request: Request) {
   try {
     const { cityUrls, categoryUrls, cityCategoryUrls } = await getIndexableSitemapUrls();
     
-    // Select a subset to warm up so we don't blow through serverless execution time
+    // Select top priority pages to warm smoothly without concurrency bursts
     const urlsToWarm = [
-      ...cityUrls.slice(0, 10),
-      ...categoryUrls.slice(0, 5),
-      ...cityCategoryUrls.slice(0, 20),
+      "/",
+      ...cityUrls.slice(0, 5),
+      ...categoryUrls.slice(0, 4),
+      ...cityCategoryUrls.slice(0, 5),
     ];
 
-    // Fetch them all in parallel to warm the ISR cache
-    const results = await Promise.allSettled(
-      urlsToWarm.map((path) => fetch(`${SEO_BASE_URL}${path}`, { method: "HEAD" }))
-    );
-
-    const successCount = results.filter((r) => r.status === "fulfilled").length;
+    // Warm sequentially to eliminate concurrent serverless spikes and smooth out CPU usage
+    let successCount = 0;
+    for (const path of urlsToWarm) {
+      try {
+        const res = await fetch(`${SEO_BASE_URL}${path}`, {
+          method: "GET",
+          headers: { "User-Agent": "HireCar-CacheWarmer/1.0" },
+        });
+        if (res.ok) successCount++;
+      } catch {
+        // Continue gracefully on network hiccups
+      }
+    }
 
     return NextResponse.json({
       success: true,
