@@ -7,6 +7,7 @@ import {
 } from "next/cache";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { getAdminSharedLeadsForOrganizations } from "@/lib/leads/lead-sharing";
+import { getEffectiveVendorPlan } from "@/lib/billing/get-effective-plan";
 
 export type VendorContext = {
   setupError?: string;
@@ -43,71 +44,35 @@ export type VehicleLimitInfo = {
   hasActiveSubscription: boolean;
 };
 
-export async function getVehicleLimitInfo(organizationId: string): Promise<VehicleLimitInfo> {
+export async function getVehicleLimitInfo(
+  organizationId: string,
+  branchId?: string | null,
+): Promise<VehicleLimitInfo> {
   const supabase = createAdminClient();
 
-  const [countResult, subResult] = await Promise.all([
-    supabase.from("vehicles").select("id", { count: "exact", head: true }).eq("organization_id", organizationId),
+  const [countResult, effectivePlan] = await Promise.all([
     supabase
-      .from("subscriptions")
-      .select("plan_code, status, stripe_subscription_id, current_period_end")
-      .eq("organization_id", organizationId)
-      .maybeSingle(),
+      .from("vehicles")
+      .select("id", { count: "exact", head: true })
+      .eq("organization_id", organizationId),
+    getEffectiveVendorPlan({ organizationId, branchId, supabase }),
   ]);
 
   if (countResult.error) {
     throw new Error(`Failed to count vehicles: ${countResult.error.message}`);
   }
 
-  if (subResult.error) {
-    throw new Error(`Failed to get subscription: ${subResult.error.message}`);
-  }
-
   const currentCount = countResult.count ?? 0;
-  const subscription = subResult.data;
+  const hasActiveSubscription =
+    effectivePlan.plan !== null && !effectivePlan.requiresPayment;
 
-  // Strict subscription verification:
-  // An active paid subscription requires status "active", a valid plan_code,
-  // and a valid stripe_subscription_id. Trialing without payment is not eligible.
-  // Also check if current_period_end has expired.
-  const isStatusEligible = subscription?.status === "active";
-  const hasStripeId = Boolean(subscription?.stripe_subscription_id);
-
-  let isExpired = false;
-  if (subscription?.current_period_end) {
-    const periodEndMs = new Date(subscription.current_period_end).getTime();
-    if (periodEndMs > 0 && periodEndMs < Date.now()) {
-      isExpired = true;
-    }
-  }
-
-  const hasActiveSubscription = Boolean(
-    isStatusEligible &&
-    subscription?.plan_code &&
-    hasStripeId &&
-    !isExpired
-  );
-
-  let planCode: string | null = null;
-  let limit: number | null = null;
-
-  if (hasActiveSubscription && subscription?.plan_code) {
-    planCode = subscription.plan_code;
-    const { data: plan } = await supabase
-      .from("plans")
-      .select("vehicle_limit")
-      .eq("code", planCode)
-      .single();
-    limit = plan?.vehicle_limit ?? null;
-  } else {
-    // Unpaid or unsubscribed organizations receive 0 limit and CANNOT add vehicles.
-    planCode = null;
-    limit = 0;
-  }
+  const planCode = hasActiveSubscription ? effectivePlan.planCode : null;
+  const limit = hasActiveSubscription ? effectivePlan.vehicleLimit : 0;
 
   // null limit means unlimited (enterprise/business plans)
   const hasLimit = limit !== null;
-  const canAddMore = hasActiveSubscription && (!hasLimit || currentCount < (limit ?? 0));
+  const canAddMore =
+    hasActiveSubscription && (!hasLimit || currentCount < (limit ?? 0));
 
   return {
     currentCount,

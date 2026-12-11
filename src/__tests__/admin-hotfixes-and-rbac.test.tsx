@@ -316,18 +316,26 @@ function makeMockSupabase() {
           order: () => chain,
           limit: () => chain,
           maybeSingle: async () => ({
-            data: { id: "sub-org-1", plan_code: "starter", status: "active" },
+            data: { id: "sub-org-1", plan_code: "starter", status: "active", payment_source: "manual_offline", stripe_subscription_id: null },
             error: null,
           }),
         };
         return {
           select: () => chain,
+          upsert: async (row: Record<string, unknown>) => {
+            mockState.updatedOrgSubs.push(row);
+            return { error: null };
+          },
           update: (patch: Record<string, unknown>) => ({
             eq: async () => {
               mockState.updatedOrgSubs.push(patch);
               return { error: null };
             },
           }),
+          insert: async (row: Record<string, unknown>) => {
+            mockState.updatedOrgSubs.push(row);
+            return { error: null };
+          },
         };
       }
 

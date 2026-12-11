@@ -1,5 +1,5 @@
 import type { PlanCode } from "@/lib/types";
-import { createAdminClient } from "@/lib/supabase/admin";
+import { getEffectiveVendorPlan } from "@/lib/billing/get-effective-plan";
 
 export type PlanFeature =
   | "directContact"
@@ -57,41 +57,27 @@ export function getBranchLimit(planCode: string | null | undefined): number | nu
 
 export async function getOrganizationPlanCode(
   organizationId: string,
+  branchId?: string | null,
 ): Promise<PlanCode | null> {
-  const supabase = createAdminClient();
-  const { data } = await supabase
-    .from("subscriptions")
-    .select("plan_code, status, stripe_subscription_id, current_period_end")
-    .eq("organization_id", organizationId)
-    .eq("status", "active")
-    .maybeSingle();
-
-  if (!data) return null;
-  // A subscription is only valid if it has an authoritative Stripe subscription ID
-  if (!data.stripe_subscription_id) return null;
-
-  // If period end has expired, the subscription is not active
-  if (data.current_period_end) {
-    const isExpired = new Date(data.current_period_end).getTime() < Date.now();
-    if (isExpired) return null;
-  }
-
-  return (data.plan_code as PlanCode) ?? null;
+  const effective = await getEffectiveVendorPlan({ organizationId, branchId });
+  return (effective.planCode as PlanCode) ?? null;
 }
 
 export async function organizationHasFeature(
   organizationId: string,
   feature: PlanFeature,
+  branchId?: string | null,
 ): Promise<boolean> {
-  const planCode = await getOrganizationPlanCode(organizationId);
+  const planCode = await getOrganizationPlanCode(organizationId, branchId);
   return planHasFeature(planCode, feature);
 }
 
 export async function requirePlanFeature(
   organizationId: string,
   feature: PlanFeature,
+  branchId?: string | null,
 ): Promise<void> {
-  const allowed = await organizationHasFeature(organizationId, feature);
+  const allowed = await organizationHasFeature(organizationId, feature, branchId);
   if (!allowed) {
     throw new Error(
       `Your current plan does not include this feature. Please upgrade to access it.`,
