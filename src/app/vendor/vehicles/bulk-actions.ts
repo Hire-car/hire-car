@@ -37,7 +37,7 @@ export async function processBulkUpload(formData: FormData) {
     }
 
     await ensureUserCanManageOrganization(user.id, organizationId);
-    await requirePlanFeature(organizationId, "bulkUpload");
+    await requirePlanFeature(organizationId, "bulkUpload", branchId);
 
     const supabase = createAdminClient();
 
@@ -72,7 +72,7 @@ export async function processBulkUpload(formData: FormData) {
       return { success: false, error: "The uploaded file is empty." };
     }
 
-    const limitInfo = await getVehicleLimitInfo(organizationId);
+    const limitInfo = await getVehicleLimitInfo(organizationId, branchId);
     if (!limitInfo.hasActiveSubscription) {
       return { success: false, error: "An active paid subscription is required to upload vehicles. Please complete subscription payment." };
     }

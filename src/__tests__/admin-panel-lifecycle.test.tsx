@@ -352,6 +352,29 @@ function createMockSupabase() {
             };
             return chain;
           },
+          upsert: async (row: Record<string, unknown>) => {
+            const idx = mockDb.subscriptions.findIndex(
+              (r) => r.organization_id === row.organization_id,
+            );
+            if (idx >= 0) {
+              mockDb.subscriptions[idx] = { ...mockDb.subscriptions[idx], ...row };
+            } else {
+              mockDb.subscriptions.push({ id: `sub-${row.organization_id}`, ...row });
+            }
+            return { error: null };
+          },
+          update: (patch: Record<string, unknown>) => ({
+            eq: async (_col: string, val: unknown) => {
+              for (const sub of mockDb.subscriptions) {
+                if (sub[_col] === val) Object.assign(sub, patch);
+              }
+              return { error: null };
+            },
+          }),
+          insert: async (row: Record<string, unknown>) => {
+            mockDb.subscriptions.push({ id: `sub-${row.organization_id}`, ...row });
+            return { error: null };
+          },
         };
       }
 
@@ -526,16 +549,27 @@ describe("Superadmin Panel — Branch Lifecycle, Dynamic Plan Assignment, Vehicl
   });
 
   describe("3. Dynamic Plan Assignment & Idempotency", () => {
-    it("assigns a database-validated plan to a branch, logs to admin_action_logs, and handles idempotency", async () => {
+    it("assigns a database-validated plan to a branch, mirrors to subscriptions, logs to admin_action_logs, and handles idempotency", async () => {
       const first = await assignBranchPlanAction(BRANCH_ACTIVE_ID, "growth");
       expect(first.success).toBe(true);
       expect(first.data?.planCode).toBe("growth");
       expect(mockDb.branch_subscriptions.get(BRANCH_ACTIVE_ID)?.plan_code).toBe("growth");
-      expect(mockDb.admin_action_logs).toHaveLength(1);
+      expect(mockDb.subscriptions.find((s) => s.organization_id === ORG_ID)).toMatchObject({
+        plan_code: "growth",
+        status: "active",
+        payment_source: "manual_offline",
+      });
+      expect(mockDb.admin_action_logs).toHaveLength(2);
       expect(mockDb.admin_action_logs[0]).toMatchObject({
         admin_user_id: ADMIN_ID,
         target_type: "branch",
         target_id: BRANCH_ACTIVE_ID,
+        action: "plan_assign",
+      });
+      expect(mockDb.admin_action_logs[1]).toMatchObject({
+        admin_user_id: ADMIN_ID,
+        target_type: "organization",
+        target_id: ORG_ID,
         action: "plan_assign",
       });
 
@@ -543,7 +577,7 @@ describe("Superadmin Panel — Branch Lifecycle, Dynamic Plan Assignment, Vehicl
       const second = await assignBranchPlanAction(BRANCH_ACTIVE_ID, "growth");
       expect(second.success).toBe(true);
       expect(second.data?.idempotent).toBe(true);
-      expect(mockDb.admin_action_logs).toHaveLength(1);
+      expect(mockDb.admin_action_logs).toHaveLength(2);
     });
   });
 

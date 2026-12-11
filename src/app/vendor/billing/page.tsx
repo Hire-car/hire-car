@@ -2,6 +2,7 @@ import { redirect } from "next/navigation";
 import Link from "next/link";
 import { cookies } from "next/headers";
 import { syncCheckoutSessionForOrganization } from "@/lib/billing/sync-checkout-session";
+import { getEffectiveVendorPlan } from "@/lib/billing/get-effective-plan";
 import { requireUser } from "@/lib/security/auth";
 import {
   getVendorContext,
@@ -61,7 +62,14 @@ const STATUS_CONFIG = {
 } as const;
 
 export default async function VendorBillingPage(props: {
-  searchParams: Promise<{ interval?: string; checkout?: string; session_id?: string; synced?: string; plan?: string }>;
+  searchParams: Promise<{
+    interval?: string;
+    checkout?: string;
+    session_id?: string;
+    synced?: string;
+    plan?: string;
+    branchId?: string;
+  }>;
 }) {
   const user = await requireUser();
   let context = await getVendorContext(user.id);
@@ -115,48 +123,39 @@ export default async function VendorBillingPage(props: {
 
   const supabase = createAdminClient();
 
-  // Fetch subscription + plan details
-  const { data: subscription } = await supabase
-    .from("subscriptions")
-    .select("plan_code, status, current_period_end, stripe_subscription_id, stripe_customer_id, cancel_at_period_end, billing_interval")
-    .eq("organization_id", organization.id)
-    .maybeSingle();
+  // Resolve effective subscription plan (branch override -> organization -> none)
+  const [effectivePlan, { data: invoices }, { count: vehicleCount }] = await Promise.all([
+    getEffectiveVendorPlan({
+      organizationId: organization.id,
+      branchId: searchParams.branchId,
+    }),
+    supabase
+      .from("invoices")
+      .select("*")
+      .eq("organization_id", organization.id)
+      .order("created_at", { ascending: false }),
+    supabase
+      .from("vehicles")
+      .select("id", { count: "exact", head: true })
+      .eq("organization_id", organization.id),
+  ]);
 
-  const { data: plan } = subscription?.plan_code
-    ? await supabase
-        .from("plans")
-        .select("code, name, vehicle_limit, stripe_price_id")
-        .eq("code", subscription.plan_code)
-        .single()
-    : { data: null };
-
-  const { data: invoices } = await supabase
-    .from("invoices")
-    .select("*")
-    .eq("organization_id", organization.id)
-    .order("created_at", { ascending: false });
-
-  const { count: vehicleCount } = await supabase
-    .from("vehicles")
-    .select("id", { count: "exact", head: true })
-    .eq("organization_id", organization.id);
+  const hasActivePlan = effectivePlan.plan !== null && !effectivePlan.requiresPayment;
+  const hasStripeManagement = Boolean(
+    effectivePlan.stripeCustomerId && effectivePlan.stripeSubscriptionId,
+  );
 
   const usagePercent =
-    plan?.vehicle_limit && vehicleCount != null
-      ? Math.min(Math.round((vehicleCount / plan.vehicle_limit) * 100), 100)
+    effectivePlan.vehicleLimit && vehicleCount != null
+      ? Math.min(Math.round((vehicleCount / effectivePlan.vehicleLimit) * 100), 100)
       : 0;
 
-  const statusKey = (subscription?.status ?? "incomplete") as keyof typeof STATUS_CONFIG;
+  const statusKey = (effectivePlan.status ?? "incomplete") as keyof typeof STATUS_CONFIG;
   const statusCfg = STATUS_CONFIG[statusKey] ?? STATUS_CONFIG.incomplete;
   const StatusIcon = statusCfg.icon;
 
-  const hasActiveSub = Boolean(
-    subscription &&
-    subscription.status === "active" &&
-    subscription.stripe_subscription_id
-  );
-  const periodEnd = subscription?.current_period_end
-    ? new Date(subscription.current_period_end).toLocaleDateString("en-AU", {
+  const periodEnd = effectivePlan.currentPeriodEnd
+    ? new Date(effectivePlan.currentPeriodEnd).toLocaleDateString("en-AU", {
         day: "numeric", month: "long", year: "numeric",
       })
     : null;
@@ -191,7 +190,7 @@ export default async function VendorBillingPage(props: {
         </div>
       )}
 
-      {subscription?.status === "past_due" && subscription.stripe_customer_id && (
+      {effectivePlan.status === "past_due" && effectivePlan.stripeCustomerId && (
         <div className="rounded-2xl border border-red-200 bg-red-50 p-4 shadow-sm flex items-start gap-3">
           <AlertTriangle className="h-5 w-5 text-red-600 shrink-0 mt-0.5" />
           <div className="text-sm text-red-800">
@@ -200,7 +199,7 @@ export default async function VendorBillingPage(props: {
             <div className="mt-3">
               <PortalForm
                 organizationId={organization.id}
-                stripeCustomerId={subscription.stripe_customer_id}
+                stripeCustomerId={effectivePlan.stripeCustomerId}
                 buttonText="Update payment method"
                 buttonClassName="inline-flex items-center gap-2 rounded-xl bg-red-600 px-4 py-2 text-sm font-semibold text-white hover:bg-red-700 transition-colors"
               />
@@ -209,7 +208,7 @@ export default async function VendorBillingPage(props: {
         </div>
       )}
 
-      {searchParams.synced === "1" && hasActiveSub && (
+      {searchParams.synced === "1" && hasActivePlan && (
         <div className="rounded-2xl border border-emerald-200 bg-emerald-50 p-6 shadow-sm flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
           <div className="flex items-center gap-3">
             <CheckCircle className="h-6 w-6 text-emerald-600 shrink-0" />
@@ -230,7 +229,7 @@ export default async function VendorBillingPage(props: {
         </div>
       )}
 
-      {!hasActiveSub && (
+      {!hasActivePlan && (
         <div className="rounded-2xl border border-emerald-200 bg-emerald-50 p-4 shadow-sm flex items-start gap-3">
           <Zap className="h-5 w-5 text-emerald-600 shrink-0 mt-0.5" />
           <p className="text-sm text-emerald-800">
@@ -251,7 +250,7 @@ export default async function VendorBillingPage(props: {
       )}
 
       {/* Cancellation Warning */}
-      {subscription?.cancel_at_period_end && (
+      {effectivePlan.cancelAtPeriodEnd && (
         <div className="rounded-2xl border border-amber-200 bg-amber-50 p-6 shadow-sm flex items-start gap-4">
           <AlertTriangle className="h-6 w-6 text-amber-600 shrink-0" />
           <div>
@@ -273,10 +272,10 @@ export default async function VendorBillingPage(props: {
               Manage your plan and billing for <span className="font-medium text-slate-700">{organization.name}</span>
             </p>
           </div>
-          {hasActiveSub && subscription?.stripe_customer_id && (
+          {hasActivePlan && hasStripeManagement && effectivePlan.stripeCustomerId && (
             <PortalForm
               organizationId={organization.id}
-              stripeCustomerId={subscription.stripe_customer_id}
+              stripeCustomerId={effectivePlan.stripeCustomerId}
               buttonText="Manage / Cancel Plan"
             />
           )}
@@ -292,11 +291,11 @@ export default async function VendorBillingPage(props: {
               <p className="text-xs font-semibold uppercase tracking-widest text-slate-400 mb-2">Current Plan</p>
               <div className="flex items-center gap-3">
                 <h2 className="text-3xl font-black text-slate-900">
-                  {hasActiveSub ? (plan?.name ?? "No Plan") : "No Active Plan"}
+                  {hasActivePlan ? (effectivePlan.planName ?? "No Plan") : "No Active Plan"}
                 </h2>
-                <span className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-semibold ${hasActiveSub ? statusCfg.cls : "bg-amber-100 text-amber-700 border-amber-200"}`}>
+                <span className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-semibold ${hasActivePlan ? statusCfg.cls : "bg-amber-100 text-amber-700 border-amber-200"}`}>
                   <StatusIcon className="h-3.5 w-3.5" />
-                  {hasActiveSub ? statusCfg.label : "Payment Required"}
+                  {hasActivePlan ? statusCfg.label : "Payment Required"}
                 </span>
               </div>
             </div>
@@ -305,14 +304,14 @@ export default async function VendorBillingPage(props: {
             </div>
           </div>
 
-          {hasActiveSub && subscription && plan ? (
+          {hasActivePlan && effectivePlan.plan ? (
             <div className="space-y-5">
               {/* Vehicle Usage */}
               <div>
                 <div className="flex items-center justify-between text-sm mb-2">
                   <span className="font-medium text-slate-700">Vehicle listings used</span>
                   <span className="font-bold text-slate-900 tabular-nums">
-                    {vehicleCount ?? 0} / {plan?.vehicle_limit ?? "∞"}
+                    {vehicleCount ?? 0} / {effectivePlan.vehicleLimit ?? "∞"}
                   </span>
                 </div>
                 <div className="h-3 rounded-full bg-slate-100 overflow-hidden">
@@ -320,7 +319,7 @@ export default async function VendorBillingPage(props: {
                     className={`h-3 rounded-full transition-all duration-700 ${
                       usagePercent > 85 ? "bg-red-500" : usagePercent > 60 ? "bg-amber-500" : "bg-emerald-500"
                     }`}
-                    style={{ width: plan?.vehicle_limit ? `${usagePercent}%` : "0%" }}
+                    style={{ width: effectivePlan.vehicleLimit ? `${usagePercent}%` : "0%" }}
                   />
                 </div>
                 {usagePercent > 85 && (
@@ -341,21 +340,21 @@ export default async function VendorBillingPage(props: {
                 </div>
               )}
 
-              {hasActiveSub && subscription.stripe_customer_id && (
+              {hasActivePlan && hasStripeManagement && effectivePlan.stripeCustomerId && (
                 <PortalForm
                   organizationId={organization.id}
-                  stripeCustomerId={subscription.stripe_customer_id}
+                  stripeCustomerId={effectivePlan.stripeCustomerId}
                   buttonText="Cancel or change plan"
                   buttonClassName="inline-flex items-center gap-2 text-sm font-medium text-slate-500 hover:text-slate-800 transition-colors"
                 />
               )}
 
               {/* Features */}
-              {plan && (
+              {effectivePlan.planCode && (
                 <div className="pt-4 border-t border-slate-100">
                   <p className="text-xs font-semibold uppercase tracking-widest text-slate-400 mb-3">Plan Includes</p>
                   <div className="grid grid-cols-2 gap-2">
-                    {(PLANS.find(p => p.code === plan.code)?.features ?? []).map((feature) => (
+                    {(PLANS.find(p => p.code === effectivePlan.planCode)?.features ?? []).map((feature) => (
                       <div key={feature} className="flex items-center gap-2 text-sm text-slate-600">
                         <span className="flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-emerald-100 text-xs text-emerald-600">✓</span>
                         {feature}
@@ -411,7 +410,7 @@ export default async function VendorBillingPage(props: {
         <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between mb-6">
           <div>
             <h2 className="text-lg font-bold text-slate-900">
-              {hasActiveSub ? "Upgrade Your Plan" : "Choose a Plan"}
+              {hasActivePlan ? "Upgrade Your Plan" : "Choose a Plan"}
             </h2>
 
           </div>
@@ -433,7 +432,7 @@ export default async function VendorBillingPage(props: {
 
         <div className="grid gap-4 md:grid-cols-3">
           {PLANS.map((p) => {
-            const isCurrent = Boolean(hasActiveSub && subscription?.plan_code === p.code);
+            const isCurrent = Boolean(hasActivePlan && effectivePlan.planCode === p.code);
             const isPopular = p.badge === "Most Popular";
 
             return (
@@ -490,10 +489,10 @@ export default async function VendorBillingPage(props: {
                   <div className={`rounded-xl py-2.5 text-center text-sm font-semibold bg-white/10 text-white`}>
                     Your current plan
                   </div>
-                ) : hasActiveSub && subscription?.stripe_customer_id && subscription?.stripe_subscription_id ? (
+                ) : hasActivePlan && hasStripeManagement && effectivePlan.stripeCustomerId ? (
                   <PortalForm
                     organizationId={organization.id}
-                    stripeCustomerId={subscription.stripe_customer_id}
+                    stripeCustomerId={effectivePlan.stripeCustomerId}
                     className="w-full"
                     buttonClassName={`w-full rounded-xl py-2.5 text-sm font-semibold transition-all flex items-center justify-center gap-2 ${
                       isPopular

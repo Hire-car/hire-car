@@ -30,7 +30,7 @@ export async function syncVehicleCompletenessStatus(vehicleId: string, supabase:
   if (imagesCount === 0) missing.push("At least 1 Image");
 
   // Verify that the organization has an active paid subscription before approving/publishing
-  const limitInfo = await getVehicleLimitInfo(vehicle.organization_id);
+  const limitInfo = await getVehicleLimitInfo(vehicle.organization_id, vehicle.branch_id);
 
   if (vehicle.status !== "suspended") {
     const newStatus = (missing.length === 0 && limitInfo.hasActiveSubscription) ? "approved" : "pending";
@@ -80,7 +80,7 @@ export async function createVehicle(formData: FormData): Promise<VehicleActionRe
     await ensureUserCanManageOrganization(user.id, organizationId);
 
     // Enforce active subscription and vehicle limit
-    const limitInfo = await getVehicleLimitInfo(organizationId);
+    const limitInfo = await getVehicleLimitInfo(organizationId, branchId);
     if (!limitInfo.hasActiveSubscription) {
       return {
         success: false,

@@ -3,6 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { requireAdminRole, requireOwnerOrSuperAdmin } from "@/lib/security/auth";
 import { createAdminClient } from "@/lib/supabase/admin";
+import { invalidateVendorMetrics } from "@/lib/data/vendor";
 import { invalidatePseoForVehicle } from "@/lib/seo/vehicle-invalidation";
 import {
   deleteVehicleDocument,
@@ -143,9 +144,161 @@ async function recordAdminActionLog(params: {
   }
 }
 
+type ExistingOrgSubRow = {
+  id?: string | null;
+  plan_code?: string | null;
+  status?: string | null;
+  payment_source?: string | null;
+  stripe_subscription_id?: string | null;
+};
+
+function isStripeManagedOrgRow(row: ExistingOrgSubRow | null | undefined): boolean {
+  if (!row) return false;
+  return Boolean(
+    row.stripe_subscription_id &&
+      row.payment_source !== "manual_offline",
+  );
+}
+
+async function fetchExistingOrgSub(
+  supabase: ReturnType<typeof createAdminClient>,
+  organizationId: string,
+): Promise<{ row: ExistingOrgSubRow | null; error: { code?: string | null; message?: string | null } | null }> {
+  const withPaymentSource = await supabase
+    .from("subscriptions")
+    .select("id, plan_code, status, payment_source, stripe_subscription_id")
+    .eq("organization_id", organizationId)
+    .order("created_at", { ascending: false })
+    .limit(1)
+    .maybeSingle();
+
+  if (!withPaymentSource.error) {
+    return { row: (withPaymentSource.data as ExistingOrgSubRow | null) ?? null, error: null };
+  }
+
+  if (isMissingColumnOrTableError(withPaymentSource.error)) {
+    const legacy = await supabase
+      .from("subscriptions")
+      .select("id, plan_code, status, stripe_subscription_id")
+      .eq("organization_id", organizationId)
+      .order("created_at", { ascending: false })
+      .limit(1)
+      .maybeSingle();
+
+    if (!legacy.error) {
+      return { row: (legacy.data as ExistingOrgSubRow | null) ?? null, error: null };
+    }
+    const minimal = await supabase
+      .from("subscriptions")
+      .select("id, plan_code, status")
+      .eq("organization_id", organizationId)
+      .order("created_at", { ascending: false })
+      .limit(1)
+      .maybeSingle();
+    return {
+      row: (minimal.data as ExistingOrgSubRow | null) ?? null,
+      error: minimal.error,
+    };
+  }
+
+  return { row: null, error: withPaymentSource.error };
+}
+
+async function mirrorOrgSubscription(
+  supabase: ReturnType<typeof createAdminClient>,
+  params: {
+    organizationId: string;
+    planCode: string;
+    existingOrgSub: ExistingOrgSubRow | null;
+    now: string;
+  },
+): Promise<{ errorMessage: string | null }> {
+  const subTable = supabase.from("subscriptions") as unknown as {
+    upsert?: (row: Record<string, unknown>, opts?: { onConflict?: string }) => Promise<{ error: { code?: string | null; message?: string | null } | null }>;
+    update?: (patch: Record<string, unknown>) => { eq: (col: string, val: string) => Promise<{ error: { code?: string | null; message?: string | null } | null }> };
+    insert?: (row: Record<string, unknown>) => Promise<{ error: { code?: string | null; message?: string | null } | null }>;
+  };
+
+  const payload = {
+    organization_id: params.organizationId,
+    plan_code: params.planCode,
+    status: "active",
+    payment_source: "manual_offline",
+    updated_at: params.now,
+  };
+  const legacyPayload = {
+    organization_id: params.organizationId,
+    plan_code: params.planCode,
+    status: "active",
+    updated_at: params.now,
+  };
+
+  if (typeof subTable.upsert === "function") {
+    let { error } = await subTable.upsert(
+      { ...payload, created_at: params.now },
+      { onConflict: "organization_id" },
+    );
+    if (error && isMissingColumnOrTableError(error)) {
+      const retry = await subTable.upsert(
+        { ...legacyPayload, created_at: params.now },
+        { onConflict: "organization_id" },
+      );
+      error = retry.error;
+    }
+    return { errorMessage: error?.message ?? null };
+  }
+
+  if (params.existingOrgSub?.id && typeof subTable.update === "function") {
+    let { error } = await subTable
+      .update({ plan_code: params.planCode, status: "active", payment_source: "manual_offline", updated_at: params.now })
+      .eq("id", params.existingOrgSub.id);
+    if (error && isMissingColumnOrTableError(error)) {
+      const retry = await subTable
+        .update({ plan_code: params.planCode, status: "active", updated_at: params.now })
+        .eq("id", params.existingOrgSub.id);
+      error = retry.error;
+    }
+    return { errorMessage: error?.message ?? null };
+  }
+
+  if (typeof subTable.insert === "function") {
+    let { error } = await subTable.insert(payload);
+    if (error && isMissingColumnOrTableError(error)) {
+      const retry = await subTable.insert({
+        organization_id: params.organizationId,
+        plan_code: params.planCode,
+        status: "active",
+      });
+      error = retry.error;
+    }
+    return { errorMessage: error?.message ?? null };
+  }
+
+  return { errorMessage: null };
+}
+
+function revalidatePlanPaths(organizationId: string) {
+  revalidatePath("/admin/subscriptions");
+  revalidatePath("/admin/vendors");
+  revalidatePath("/admin/branches");
+  revalidatePath("/admin/billing");
+  revalidatePath("/admin");
+  revalidatePath("/vendor/billing");
+  revalidatePath("/vendor/vehicles");
+  revalidatePath("/vendor/dashboard");
+  revalidatePath("/vendor/branches");
+  try {
+    invalidateVendorMetrics(organizationId);
+  } catch {
+    // Non-fatal in isolated test environments without Next cache store
+  }
+}
+
 /**
  * Dynamically assigns a subscription plan from `public.plans` to a vendor branch.
- * Includes Zod validation, DB plan verification, idempotency check, and audit logging.
+ * Dual-writes to both `public.branch_subscriptions` and `public.subscriptions`
+ * (preserving Stripe-managed org rows when present), logs to `admin_action_logs`
+ * for both branch & organization targets, and invalidates vendor caches.
  */
 export async function assignBranchPlanAction(
   branchId: string,
@@ -204,29 +357,77 @@ export async function assignBranchPlanAction(
     };
   }
 
-  // 3. Check existing branch_subscriptions row for idempotency
-  const { data: existingBranchSub, error: existingSubErr } = await supabase
-    .from("branch_subscriptions")
-    .select("id, plan_code, status")
-    .eq("branch_id", validBranchId)
-    .maybeSingle();
+  // 3. Check existing branch_subscriptions + org subscriptions for idempotency & Stripe preservation
+  const [{ data: existingBranchSub, error: existingSubErr }, { row: existingOrgSub }] =
+    await Promise.all([
+      supabase
+        .from("branch_subscriptions")
+        .select("id, plan_code, status")
+        .eq("branch_id", validBranchId)
+        .maybeSingle(),
+      fetchExistingOrgSub(supabase, branch.organization_id),
+    ]);
 
   const useOrgSubscriptionsFallback = isMissingColumnOrTableError(existingSubErr);
+  const stripeManagedOrg = isStripeManagedOrgRow(existingOrgSub);
 
-  if (!useOrgSubscriptionsFallback) {
-    if (
-      existingBranchSub &&
-      existingBranchSub.plan_code === plan.code &&
-      existingBranchSub.status === "active"
-    ) {
+  const branchMatches =
+    existingBranchSub?.plan_code === plan.code &&
+    existingBranchSub?.status === "active";
+  const orgMatchesOrPreserved =
+    stripeManagedOrg ||
+    (existingOrgSub?.plan_code === plan.code &&
+      existingOrgSub?.status === "active");
+
+  if (!useOrgSubscriptionsFallback && branchMatches && orgMatchesOrPreserved) {
+    return {
+      success: true,
+      message: `${branch.name} is already assigned to the ${plan.name} plan.`,
+      data: { branchId: validBranchId, planCode: plan.code, idempotent: true },
+    };
+  }
+
+  if (
+    useOrgSubscriptionsFallback &&
+    !stripeManagedOrg &&
+    existingOrgSub?.plan_code === plan.code &&
+    existingOrgSub?.status === "active"
+  ) {
+    return {
+      success: true,
+      message: `${branch.name} is already assigned to the ${plan.name} plan.`,
+      data: { branchId: validBranchId, planCode: plan.code, idempotent: true },
+    };
+  }
+
+  // 4. Primary atomic path: DB RPC public.admin_assign_branch_plan
+  if (!useOrgSubscriptionsFallback && typeof supabase.rpc === "function") {
+    const rpcResult = await supabase.rpc("admin_assign_branch_plan", {
+      p_admin_user_id: auth.user.id,
+      p_branch_id: validBranchId,
+      p_plan_code: plan.code,
+    });
+
+    if (!rpcResult.error && rpcResult.data) {
+      revalidatePlanPaths(branch.organization_id);
       return {
         success: true,
-        message: `${branch.name} is already assigned to the ${plan.name} plan.`,
-        data: { branchId: validBranchId, planCode: plan.code, idempotent: true },
+        message: `Assigned ${plan.name} plan to ${branch.name}.`,
+        data: { branchId: validBranchId, planCode: plan.code },
       };
     }
 
-    const now = new Date().toISOString();
+    if (rpcResult.error && !isMissingColumnOrTableError(rpcResult.error)) {
+      return {
+        success: false,
+        message: `Failed to assign plan: ${rpcResult.error.message}`,
+      };
+    }
+  }
+
+  // 5. Fallback path when RPC is unavailable: sequential dual-write + dual audit logs
+  const now = new Date().toISOString();
+  if (!useOrgSubscriptionsFallback) {
     let { error: upsertErr } = await supabase
       .from("branch_subscriptions")
       .upsert(
@@ -266,6 +467,21 @@ export async function assignBranchPlanAction(
       };
     }
 
+    if (!stripeManagedOrg) {
+      const mirrorRes = await mirrorOrgSubscription(supabase, {
+        organizationId: branch.organization_id,
+        planCode: plan.code,
+        existingOrgSub,
+        now,
+      });
+      if (mirrorRes.errorMessage) {
+        return {
+          success: false,
+          message: `Failed to mirror organization plan: ${mirrorRes.errorMessage}`,
+        };
+      }
+    }
+
     await recordAdminActionLog({
       adminUserId: auth.user.id,
       targetType: "branch",
@@ -279,44 +495,44 @@ export async function assignBranchPlanAction(
         plan_code: plan.code,
         plan_name: plan.name,
         status: "active",
+        payment_source: "manual_offline",
         branch_name: branch.name,
       },
     });
+
+    await recordAdminActionLog({
+      adminUserId: auth.user.id,
+      targetType: "organization",
+      targetId: branch.organization_id,
+      action: "plan_assign",
+      previousState: {
+        plan_code: existingOrgSub?.plan_code ?? null,
+        status: existingOrgSub?.status ?? null,
+        payment_source: existingOrgSub?.payment_source ?? null,
+      },
+      newState: {
+        plan_code: stripeManagedOrg ? (existingOrgSub?.plan_code ?? null) : plan.code,
+        plan_name: plan.name,
+        status: stripeManagedOrg ? (existingOrgSub?.status ?? null) : "active",
+        mirrored: !stripeManagedOrg,
+        stripe_preserved: stripeManagedOrg,
+        branch_id: validBranchId,
+      },
+    });
   } else {
-    // Existing-schema fallback: sync organization's subscription plan_code
-    const { data: orgSub } = await supabase
-      .from("subscriptions")
-      .select("id, plan_code, status")
-      .eq("organization_id", branch.organization_id)
-      .order("created_at", { ascending: false })
-      .limit(1)
-      .maybeSingle();
-
-    if (orgSub && orgSub.plan_code === plan.code && orgSub.status === "active") {
-      return {
-        success: true,
-        message: `${branch.name} is already assigned to the ${plan.name} plan.`,
-        data: { branchId: validBranchId, planCode: plan.code, idempotent: true },
-      };
-    }
-
-    const now = new Date().toISOString();
-    if (orgSub) {
-      const { error: updErr } = await supabase
-        .from("subscriptions")
-        .update({ plan_code: plan.code, status: "active", updated_at: now })
-        .eq("id", orgSub.id);
-      if (updErr) {
-        return { success: false, message: `Failed to assign plan: ${updErr.message}` };
-      }
-    } else {
-      const { error: insErr } = await supabase.from("subscriptions").insert({
-        organization_id: branch.organization_id,
-        plan_code: plan.code,
-        status: "active",
+    // Legacy fallback when branch_subscriptions table does not exist yet
+    if (!stripeManagedOrg) {
+      const mirrorRes = await mirrorOrgSubscription(supabase, {
+        organizationId: branch.organization_id,
+        planCode: plan.code,
+        existingOrgSub,
+        now,
       });
-      if (insErr) {
-        return { success: false, message: `Failed to assign plan: ${insErr.message}` };
+      if (mirrorRes.errorMessage) {
+        return {
+          success: false,
+          message: `Failed to assign plan: ${mirrorRes.errorMessage}`,
+        };
       }
     }
 
@@ -325,7 +541,7 @@ export async function assignBranchPlanAction(
       targetType: "branch",
       targetId: validBranchId,
       action: "plan_assign",
-      previousState: { plan_code: orgSub?.plan_code ?? null, status: orgSub?.status ?? null },
+      previousState: { plan_code: existingOrgSub?.plan_code ?? null, status: existingOrgSub?.status ?? null },
       newState: {
         plan_code: plan.code,
         plan_name: plan.name,
@@ -333,13 +549,25 @@ export async function assignBranchPlanAction(
         organization_id: branch.organization_id,
       },
     });
+
+    await recordAdminActionLog({
+      adminUserId: auth.user.id,
+      targetType: "organization",
+      targetId: branch.organization_id,
+      action: "plan_assign",
+      previousState: { plan_code: existingOrgSub?.plan_code ?? null, status: existingOrgSub?.status ?? null },
+      newState: {
+        plan_code: stripeManagedOrg ? (existingOrgSub?.plan_code ?? null) : plan.code,
+        plan_name: plan.name,
+        status: stripeManagedOrg ? (existingOrgSub?.status ?? null) : "active",
+        mirrored: !stripeManagedOrg,
+        stripe_preserved: stripeManagedOrg,
+        branch_id: validBranchId,
+      },
+    });
   }
 
-  revalidatePath("/admin/subscriptions");
-  revalidatePath("/admin/vendors");
-  revalidatePath("/admin/branches");
-  revalidatePath("/admin/billing");
-  revalidatePath("/admin");
+  revalidatePlanPaths(branch.organization_id);
 
   return {
     success: true,
@@ -922,11 +1150,7 @@ export async function createVendorAndBranchAction(
       plan_name?: string;
     };
 
-    revalidatePath("/admin/subscriptions");
-    revalidatePath("/admin/vendors");
-    revalidatePath("/admin/branches");
-    revalidatePath("/admin/billing");
-    revalidatePath("/admin");
+    revalidatePlanPaths(payload.organization_id);
 
     return {
       success: true,
@@ -1060,6 +1284,14 @@ export async function createVendorAndBranchAction(
 
   branchSubId = createdSub?.id ?? null;
 
+  // Mirror onto organization-level public.subscriptions as well
+  await mirrorOrgSubscription(supabase, {
+    organizationId: createdOrg.id,
+    planCode: plan.code,
+    existingOrgSub: null,
+    now,
+  });
+
   await recordAdminActionLog({
     adminUserId: auth.user.id,
     targetType: "organization",
@@ -1079,11 +1311,22 @@ export async function createVendorAndBranchAction(
     },
   });
 
-  revalidatePath("/admin/subscriptions");
-  revalidatePath("/admin/vendors");
-  revalidatePath("/admin/branches");
-  revalidatePath("/admin/billing");
-  revalidatePath("/admin");
+  await recordAdminActionLog({
+    adminUserId: auth.user.id,
+    targetType: "branch",
+    targetId: createdBranch.id,
+    action: "plan_assign",
+    previousState: {},
+    newState: {
+      plan_code: plan.code,
+      plan_name: plan.name,
+      status: "active",
+      payment_source: "manual_offline",
+      branch_name: validBranch.name,
+    },
+  });
+
+  revalidatePlanPaths(createdOrg.id);
 
   return {
     success: true,

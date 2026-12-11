@@ -2,6 +2,7 @@ import { unstable_cache } from "next/cache";
 import { createAdminClient } from "@/lib/supabase/admin";
 import type { Vehicle } from "@/lib/types";
 import { resolveVehicleImage, type VehicleImageRecord } from "@/lib/image-utils";
+import { getEffectiveVendorPlan } from "@/lib/billing/get-effective-plan";
 
 export const getCachedVehicleDetails = unstable_cache(
   async function getCachedVehicleDetails(slug: string) {
@@ -13,7 +14,7 @@ export const getCachedVehicleDetails = unstable_cache(
       .from("vehicles")
       .select(`
         id, slug, title, notes, make, model, year, seats, fuel, transmission, category,
-        price_per_day_aud, weekly_rate_aud, offer_price_aud, offer_label, daily_distance_limit_km, extra_distance_fee_aud, instant_book, status, organization_id, views_count,
+        price_per_day_aud, weekly_rate_aud, offer_price_aud, offer_label, daily_distance_limit_km, extra_distance_fee_aud, instant_book, status, organization_id, branch_id, views_count,
         organizations(id, name, slug, status, verified_at),
         branches(name, city, state, status, phone, whatsapp),
         vehicle_images(id, storage_path, alt_text, sort_order, approved),
@@ -46,13 +47,12 @@ export const getCachedVehicleDetails = unstable_cache(
       return null;
     }
 
-    const [vendorSubRes, reviewsRes] = await Promise.all([
-      supabase
-        .from("subscriptions")
-        .select("plan_code, status, stripe_subscription_id, current_period_end")
-        .eq("organization_id", vehicle.organization_id)
-        .eq("status", "active")
-        .maybeSingle(),
+    const [effectivePlan, reviewsRes] = await Promise.all([
+      getEffectiveVendorPlan({
+        organizationId: vehicle.organization_id,
+        branchId: (vehicle as { branch_id?: string | null }).branch_id ?? null,
+        supabase,
+      }),
       supabase
         .from("reviews")
         .select("id, customer_name, rating, body, created_at")
@@ -62,19 +62,15 @@ export const getCachedVehicleDetails = unstable_cache(
         .limit(20)
     ]);
 
-    const isValidSub = Boolean(
-      vendorSubRes.data?.stripe_subscription_id &&
-      (!vendorSubRes.data.current_period_end ||
-        new Date(vendorSubRes.data.current_period_end).getTime() > Date.now())
-    );
-
     return {
       vehicle,
-      vendorSub: isValidSub ? vendorSubRes.data : null,
+      vendorSub: effectivePlan.planCode
+        ? { plan_code: effectivePlan.planCode, status: effectivePlan.status ?? "active" }
+        : null,
       reviews: reviewsRes.data ?? []
     };
   },
-  ["public-vehicle-details-v4"],
+  ["public-vehicle-details-v5"],
   { revalidate: 3600, tags: ["vehicles", "public"] }
 );
 
