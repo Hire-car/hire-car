@@ -318,13 +318,33 @@ function AdminDashboardSkeleton() {
   );
 }
 
-export default async function AdminOverviewPage() {
+interface AdminOverviewPageProps {
+  searchParams?: Promise<{ error?: string }>;
+}
+
+export default async function AdminOverviewPage({ searchParams }: AdminOverviewPageProps) {
   await requireAdmin();
+  const params = searchParams ? await searchParams : {};
+  const isOwnerOnlyRedirect = params?.error === "owner_only";
 
   return (
-    <Suspense fallback={<AdminDashboardSkeleton />}>
-      <AdminDashboardContent />
-    </Suspense>
+    <div className="space-y-6">
+      {isOwnerOnlyRedirect && (
+        <div
+          role="alert"
+          data-testid="owner-only-access-banner"
+          className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm font-medium text-amber-900 flex items-center gap-2.5"
+        >
+          <AlertTriangle className="h-4 w-4 text-amber-600 shrink-0" />
+          <span>
+            Access restricted: Subscriptions management is only available to Owner and Super Admin roles.
+          </span>
+        </div>
+      )}
+      <Suspense fallback={<AdminDashboardSkeleton />}>
+        <AdminDashboardContent />
+      </Suspense>
+    </div>
   );
 }
 

@@ -29,6 +29,7 @@ import {
   UserCog,
   FileText,
   Building2,
+  Layers,
 } from "lucide-react";
 import { createBrowserClient } from "@supabase/ssr";
 import { BrandLogo } from "@/components/brand-logo";
@@ -43,14 +44,21 @@ const vendorLinks = [
   { label: "Settings", href: "/vendor/settings", icon: Settings },
 ];
 
-const adminLinks = [
+const adminLinks: Array<{
+  label: string;
+  href: string;
+  icon: typeof LayoutGrid;
+  roles: string[];
+  ownerOnly?: boolean;
+}> = [
   { label: "Overview", href: "/admin", icon: LayoutGrid, roles: ["moderator", "support", "finance", "super_admin"] },
-  { label: "Vendors", href: "/admin/vendors", icon: Users, roles: ["moderator", "finance", "super_admin"] },
+  { label: "Vendors", href: "/admin/vendors", icon: Users, roles: ["moderator", "super_admin"] },
   { label: "Branches", href: "/admin/branches", icon: GitBranch, roles: ["moderator", "finance", "super_admin"] },
   { label: "Listings", href: "/admin/listings", icon: List, roles: ["moderator", "super_admin"] },
   { label: "Featured", href: "/admin/featured", icon: Star, roles: ["moderator", "super_admin"] },
   { label: "Leads", href: "/admin/leads", icon: MessageSquare, roles: ["support", "super_admin"] },
   { label: "Billing", href: "/admin/billing", icon: CreditCard, roles: ["finance", "super_admin"] },
+  { label: "Subscriptions", href: "/admin/subscriptions", icon: Layers, roles: ["owner", "super_admin"], ownerOnly: true },
   { label: "Reviews", href: "/admin/reviews", icon: ClipboardList, roles: ["support", "super_admin"] },
   { label: "Fraud", href: "/admin/fraud", icon: AlertTriangle, roles: ["moderator", "super_admin"] },
   { label: "Audit", href: "/admin/audit", icon: ClipboardList, roles: ["super_admin"] },
@@ -339,12 +347,18 @@ export function DashboardShell({
   const pathname = usePathname();
   let baseLinks = mode === "vendor" ? vendorLinks : adminLinks;
   
-  if (mode === "admin" && adminRole) {
-    if (["super_admin", "admin", "owner"].includes(adminRole)) {
-      baseLinks = adminLinks;
-    } else {
-      baseLinks = adminLinks.filter(link => !link.roles || link.roles.includes(adminRole));
-    }
+  if (mode === "admin") {
+    const isOwnerRole = adminRole === "owner" || adminRole === "super_admin";
+    baseLinks = adminLinks.filter((link) => {
+      if (link.ownerOnly) {
+        return isOwnerRole;
+      }
+      if (!adminRole) return true;
+      if (["super_admin", "admin", "owner"].includes(adminRole)) {
+        return true;
+      }
+      return !link.roles || link.roles.includes(adminRole);
+    });
   }
   
   const links = mode === "vendor" && isAdmin 

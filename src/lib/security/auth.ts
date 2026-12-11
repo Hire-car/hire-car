@@ -52,9 +52,11 @@ export async function requireUser() {
   return user;
 }
 
+export const OWNER_ONLY_ROLES = ["owner", "super_admin"] as const;
+
 export function userHasPlatformRole(
   user: SupabaseUser,
-  roles = ["owner", "admin", "moderator", "support", "finance"],
+  roles = ["owner", "super_admin", "admin", "moderator", "support", "finance"],
 ) {
   const platformRole = user.app_metadata?.platform_role;
   return typeof platformRole === "string" && roles.includes(platformRole);
@@ -97,13 +99,42 @@ export const getUserAdminRole = cache(async function getUserAdminRole(user: Supa
     .maybeSingle();
 
   if (data?.role) return data.role;
-  
-  if (user.app_metadata?.platform_role === "owner" || user.app_metadata?.platform_role === "admin") {
-    return "super_admin";
+
+  const platformRole = user.app_metadata?.platform_role;
+  if (platformRole === "owner" || platformRole === "super_admin") {
+    return platformRole;
+  }
+  if (platformRole === "admin") {
+    return "admin";
   }
 
   return "viewer";
 });
+
+export const userIsOwnerOrSuperAdmin = cache(async function userIsOwnerOrSuperAdmin(
+  user: SupabaseUser,
+): Promise<boolean> {
+  if (isAllowlistedAdminEmail(user.email)) return true;
+
+  const hasOwnerRoleRow = await userHasAdminRoleRecord(user.id, [
+    ...OWNER_ONLY_ROLES,
+  ]);
+  if (hasOwnerRoleRow) return true;
+
+  return userHasPlatformRole(user, [...OWNER_ONLY_ROLES]);
+});
+
+export async function requireOwnerOrSuperAdmin(
+  redirectTo = "/admin?error=owner_only",
+) {
+  const user = await requireUser();
+
+  if (!(await userIsOwnerOrSuperAdmin(user))) {
+    redirect(redirectTo);
+  }
+
+  return user;
+}
 
 export async function requireAdmin() {
   const user = await requireUser();
