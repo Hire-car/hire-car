@@ -45,8 +45,8 @@ const vendorLinks = [
 
 const adminLinks = [
   { label: "Overview", href: "/admin", icon: LayoutGrid, roles: ["moderator", "support", "finance", "super_admin"] },
-  { label: "Vendors", href: "/admin/vendors", icon: Users, roles: ["moderator", "super_admin"] },
-  { label: "Branches", href: "/admin/branches", icon: GitBranch, roles: ["moderator", "super_admin"] },
+  { label: "Vendors", href: "/admin/vendors", icon: Users, roles: ["moderator", "finance", "super_admin"] },
+  { label: "Branches", href: "/admin/branches", icon: GitBranch, roles: ["moderator", "finance", "super_admin"] },
   { label: "Listings", href: "/admin/listings", icon: List, roles: ["moderator", "super_admin"] },
   { label: "Featured", href: "/admin/featured", icon: Star, roles: ["moderator", "super_admin"] },
   { label: "Leads", href: "/admin/leads", icon: MessageSquare, roles: ["support", "super_admin"] },

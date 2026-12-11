@@ -54,7 +54,7 @@ export async function requireUser() {
 
 export function userHasPlatformRole(
   user: SupabaseUser,
-  roles = ["owner", "admin", "moderator"],
+  roles = ["owner", "admin", "moderator", "support", "finance"],
 ) {
   const platformRole = user.app_metadata?.platform_role;
   return typeof platformRole === "string" && roles.includes(platformRole);
@@ -120,7 +120,7 @@ export async function requireAdminRole(allowedRoles: string[]) {
 
   // Check if they have an active admin role record for these specific roles
   // or if they are an owner/admin (who can do everything)
-  const isGlobalAdmin = await userHasAdminRoleRecord(user.id, ["owner", "admin"]);
+  const isGlobalAdmin = await userHasAdminRoleRecord(user.id, ["owner", "admin", "super_admin"]);
   if (isGlobalAdmin || isAllowlistedAdminEmail(user.email)) {
     return user;
   }

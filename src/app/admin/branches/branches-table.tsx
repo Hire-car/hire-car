@@ -23,18 +23,20 @@ interface BranchRow {
 
 interface AdminBranchesTableProps {
   data: BranchRow[];
+  statusFilter?: string;
 }
 
 const statusBadgeVariant = (status: string) => {
   switch (status) {
     case "approved": return "success" as const;
     case "pending": return "warning" as const;
-    case "suspended": return "destructive" as const;
+    case "suspended":
+    case "rejected": return "destructive" as const;
     default: return "outline" as const;
   }
 };
 
-export function AdminBranchesTable({ data }: AdminBranchesTableProps) {
+export function AdminBranchesTable({ data, statusFilter = "all" }: AdminBranchesTableProps) {
   const [search, setSearch] = useState("");
 
   const filteredData = useMemo(() => {
@@ -156,7 +158,9 @@ export function AdminBranchesTable({ data }: AdminBranchesTableProps) {
 
       {filteredData.length === 0 ? (
         <div className="rounded-xl border border-border bg-card p-8 text-center">
-          <p className="text-muted-foreground">No branches found.</p>
+          <p className="text-muted-foreground">
+            No {statusFilter === "all" ? "" : `${statusFilter} `}branches found.
+          </p>
         </div>
       ) : (
         <DataTable

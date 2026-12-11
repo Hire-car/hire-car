@@ -10,12 +10,127 @@ export const metadata = {
   title: "Vendor & Branch Management",
 };
 
+export const dynamic = "force-dynamic";
+
 interface AdminVendorsPageProps {
   searchParams: Promise<{ status?: string; page?: string; email?: string }>;
 }
 
+type RawBranch = {
+  id: string;
+  name: string;
+  city?: string | null;
+  state?: string | null;
+  status?: string | null;
+};
+
+type RawMember = {
+  user_id: string;
+  profiles?:
+    | { full_name?: string | null; email?: string | null }
+    | Array<{ full_name?: string | null; email?: string | null }>
+    | null;
+};
+
+type RawSub = {
+  plan_code?: string | null;
+  status?: string | null;
+};
+
+type RawVendor = {
+  id: string;
+  name: string;
+  slug: string;
+  abn: string;
+  billing_email?: string | null;
+  website?: string | null;
+  phone?: string | null;
+  address?: string | null;
+  status: string;
+  created_at: string;
+  suspended_at?: string | null;
+  branches?: RawBranch | RawBranch[] | null;
+  organization_members?: RawMember | RawMember[] | null;
+  subscriptions?: RawSub | RawSub[] | null;
+};
+
+/**
+ * PostgREST returns 1:1 relations (like unique organization_id on subscriptions)
+ * as a single object instead of an array. Always normalize before iterating.
+ */
+function toArray<T>(value: T | T[] | null | undefined): T[] {
+  if (Array.isArray(value)) return value;
+  if (value && typeof value === "object") return [value];
+  return [];
+}
+
+async function fetchVendorsGracefully(
+  supabase: ReturnType<typeof createAdminClient>,
+  opts: { statusFilter: string; emailQuery: string; from: number; to: number },
+): Promise<{ rows: RawVendor[]; errorMessage: string | null }> {
+  const selectAttempts = [
+    `
+      id, name, slug, abn, billing_email, website, phone, address, status, created_at, suspended_at,
+      branches(id, name, city, state, status),
+      organization_members(user_id, profiles(full_name, email)),
+      subscriptions(plan_code, status)
+    `,
+    `
+      id, name, slug, abn, billing_email, website, phone, address, status, created_at, suspended_at,
+      branches(id, name, city, status),
+      organization_members(user_id, profiles(full_name))
+    `,
+    `
+      id, name, slug, abn, billing_email, phone, status, created_at, suspended_at,
+      branches(id, name, city)
+    `,
+    `id, name, slug, abn, billing_email, phone, status, created_at, suspended_at`,
+  ];
+
+  let lastError: string | null = null;
+
+  for (const selectExpr of selectAttempts) {
+    try {
+      let query = supabase
+        .from("organizations")
+        .select(selectExpr)
+        .order("created_at", { ascending: false })
+        .range(opts.from, opts.to);
+
+      if (opts.statusFilter !== "all") {
+        query = query.eq("status", opts.statusFilter);
+      }
+      if (opts.emailQuery) {
+        query = query.ilike("billing_email", `%${opts.emailQuery}%`);
+      }
+
+      const { data, error } = await query;
+      if (!error) {
+        return { rows: (data as unknown as RawVendor[]) ?? [], errorMessage: null };
+      }
+      lastError = error.message;
+    } catch (err) {
+      lastError = err instanceof Error ? err.message : "Unknown vendor query error";
+    }
+  }
+
+  return { rows: [], errorMessage: lastError };
+}
+
+async function safeQuery<T, F>(
+  runner: () => PromiseLike<T>,
+  fallback: F,
+): Promise<T | F> {
+  try {
+    const result = await runner();
+    return result ?? fallback;
+  } catch {
+    return fallback;
+  }
+}
+
 export default async function AdminVendorsPage({ searchParams }: AdminVendorsPageProps) {
-  await requireAdminRole(["moderator", "super_admin"]);
+  await requireAdminRole(["moderator", "finance", "super_admin"]);
   const params = await searchParams;
   const supabase = createAdminClient();
 
@@ -26,29 +141,9 @@ export default async function AdminVendorsPage({ searchParams }: AdminVendorsPag
   const from = (page - 1) * pageSize;
   const to = from + pageSize - 1;
 
-  // Build vendor query (supports filtering by status AND searching by email)
-  let vendorsQuery = supabase
-    .from("organizations")
-    .select(
-      `
-      id, name, slug, abn, billing_email, website, phone, address, status, created_at, suspended_at,
-      branches(id, name, city, state, status),
-      organization_members(user_id, profiles(full_name, email)),
-      subscriptions(plan_code, status)
-    `,
-    )
-    .order("created_at", { ascending: false })
-    .range(from, to);
-
-  if (statusFilter !== "all") {
-    vendorsQuery = vendorsQuery.eq("status", statusFilter);
-  }
-  if (emailQuery) {
-    vendorsQuery = vendorsQuery.ilike("billing_email", `%${emailQuery}%`);
-  }
-
+  // Fetch core vendors with multi-level schema fallback (never crashes on missing optional tables/columns)
   const [
-    vendorsRes,
+    vendorsResult,
     plansRes,
     branchSubsRes,
     pendingRes,
@@ -56,23 +151,59 @@ export default async function AdminVendorsPage({ searchParams }: AdminVendorsPag
     suspendedRes,
     rejectedRes,
   ] = await Promise.all([
-    vendorsQuery,
-    supabase
-      .from("plans")
-      .select("code, name, vehicle_limit")
-      .order("vehicle_limit", { ascending: true, nullsFirst: false }),
-    supabase
-      .from("branch_subscriptions")
-      .select("branch_id, plan_code, status, payment_source")
-      .eq("status", "active"),
-    supabase.from("organizations").select("id", { count: "exact", head: true }).eq("status", "pending"),
-    supabase.from("organizations").select("id", { count: "exact", head: true }).eq("status", "approved"),
-    supabase.from("organizations").select("id", { count: "exact", head: true }).eq("status", "suspended"),
-    supabase.from("organizations").select("id", { count: "exact", head: true }).eq("status", "rejected"),
+    fetchVendorsGracefully(supabase, { statusFilter, emailQuery, from, to }),
+    safeQuery(
+      () =>
+        supabase
+          .from("plans")
+          .select("code, name, vehicle_limit")
+          .order("vehicle_limit", { ascending: true, nullsFirst: false }),
+      { data: null, error: { message: "plans unavailable" } },
+    ),
+    safeQuery(
+      () =>
+        supabase
+          .from("branch_subscriptions")
+          .select("branch_id, plan_code, status, payment_source")
+          .eq("status", "active"),
+      { data: null, error: { message: "branch_subscriptions unavailable" } },
+    ),
+    safeQuery(
+      () =>
+        supabase
+          .from("organizations")
+          .select("id", { count: "exact", head: true })
+          .eq("status", "pending"),
+      { count: 0, error: null },
+    ),
+    safeQuery(
+      () =>
+        supabase
+          .from("organizations")
+          .select("id", { count: "exact", head: true })
+          .eq("status", "approved"),
+      { count: 0, error: null },
+    ),
+    safeQuery(
+      () =>
+        supabase
+          .from("organizations")
+          .select("id", { count: "exact", head: true })
+          .eq("status", "suspended"),
+      { count: 0, error: null },
+    ),
+    safeQuery(
+      () =>
+        supabase
+          .from("organizations")
+          .select("id", { count: "exact", head: true })
+          .eq("status", "rejected"),
+      { count: 0, error: null },
+    ),
   ]);
 
-  if (vendorsRes.error) {
-    throw new Error(`Failed to fetch vendors: ${vendorsRes.error.message}`);
+  if (vendorsResult.errorMessage && vendorsResult.rows.length === 0) {
+    throw new Error(`Failed to fetch vendors: ${vendorsResult.errorMessage}`);
   }
 
   const plans: PlanOption[] = (plansRes.data ?? []).map((p) => ({
@@ -91,35 +222,45 @@ export default async function AdminVendorsPage({ searchParams }: AdminVendorsPag
       }
     }
   } else if (branchSubsRes.error) {
-    // Graceful fallback if payment_source column is not yet present
-    const legacyBranchSubs = await supabase
-      .from("branch_subscriptions")
-      .select("branch_id, plan_code, status")
-      .eq("status", "active");
-    for (const bs of legacyBranchSubs.data ?? []) {
-      branchPlanMap.set(bs.branch_id, bs.plan_code);
+    // Graceful fallback if payment_source column or branch_subscriptions table does not exist yet
+    try {
+      const legacyBranchSubs = await supabase
+        .from("branch_subscriptions")
+        .select("branch_id, plan_code, status")
+        .eq("status", "active");
+      if (!legacyBranchSubs.error && legacyBranchSubs.data) {
+        for (const bs of legacyBranchSubs.data) {
+          branchPlanMap.set(bs.branch_id, bs.plan_code);
+        }
+      }
+    } catch {
+      // Ignore missing branch_subscriptions table — org-level subscriptions fallback still applies
     }
   }
 
   // Count active vehicles per branch for visible vendors
-  const visibleVendors = vendorsRes.data ?? [];
+  const visibleVendors = vendorsResult.rows;
   const allBranchIds = visibleVendors.flatMap((v) =>
-    ((v.branches as unknown as Array<{ id: string }>) ?? []).map((b) => b.id),
+    toArray(v.branches).map((b) => b.id),
   );
 
   const vehicleCountByBranch = new Map<string, number>();
   if (allBranchIds.length > 0) {
-    const { data: branchVehicles } = await supabase
-      .from("vehicles")
-      .select("branch_id, status")
-      .in("branch_id", allBranchIds)
-      .in("status", ["approved", "pending"]);
+    try {
+      const { data: branchVehicles } = await supabase
+        .from("vehicles")
+        .select("branch_id, status")
+        .in("branch_id", allBranchIds)
+        .in("status", ["approved", "pending"]);
 
-    for (const v of branchVehicles ?? []) {
-      vehicleCountByBranch.set(
-        v.branch_id,
-        (vehicleCountByBranch.get(v.branch_id) ?? 0) + 1,
-      );
+      for (const v of branchVehicles ?? []) {
+        vehicleCountByBranch.set(
+          v.branch_id,
+          (vehicleCountByBranch.get(v.branch_id) ?? 0) + 1,
+        );
+      }
+    } catch {
+      // Non-fatal: continue rendering vendor rows with 0 fallback count
     }
   }
 
@@ -136,31 +277,18 @@ export default async function AdminVendorsPage({ searchParams }: AdminVendorsPag
   };
 
   const tableData: VendorRow[] = visibleVendors.map((vendor) => {
-    const rawBranches =
-      (vendor.branches as unknown as Array<{
-        id: string;
-        name: string;
-        city: string;
-        state: string;
-        status: string;
-      }>) ?? [];
-    const members =
-      (vendor.organization_members as unknown as Array<{
-        user_id: string;
-        profiles: { full_name?: string | null; email?: string | null } | null;
-      }>) ?? [];
-    const orgSubs =
-      (vendor.subscriptions as unknown as Array<{
-        plan_code: string;
-        status: string;
-      }>) ?? [];
+    const rawBranches = toArray(vendor.branches);
+    const members = toArray(vendor.organization_members);
+    const orgSubs = toArray(vendor.subscriptions);
 
     const activeOrgPlan =
       orgSubs.find((s) => s.status === "active")?.plan_code ??
       orgSubs[0]?.plan_code ??
       null;
-    const owner = members[0]?.profiles?.full_name ?? "Unknown";
-    const ownerEmail = members[0]?.profiles?.email ?? "";
+
+    const firstMemberProfile = toArray(members[0]?.profiles)[0] ?? null;
+    const owner = firstMemberProfile?.full_name ?? "Unknown";
+    const ownerEmail = firstMemberProfile?.email ?? "";
     const email = vendor.billing_email || ownerEmail || "";
 
     return {
@@ -174,13 +302,13 @@ export default async function AdminVendorsPage({ searchParams }: AdminVendorsPag
       branchCount: rawBranches.length,
       status: vendor.status as string,
       created_at: vendor.created_at,
-      suspended_at: vendor.suspended_at as string | null,
+      suspended_at: (vendor.suspended_at as string | null) ?? null,
       branches: rawBranches.map((b) => ({
         id: b.id,
         name: b.name,
-        city: b.city,
-        state: b.state,
-        status: b.status,
+        city: b.city ?? "",
+        state: b.state ?? "",
+        status: b.status ?? "approved",
         planCode: branchPlanMap.get(b.id) ?? activeOrgPlan,
         paymentSource: branchPaymentSourceMap.get(b.id) ?? null,
         activeVehicleCount: vehicleCountByBranch.get(b.id) ?? 0,
