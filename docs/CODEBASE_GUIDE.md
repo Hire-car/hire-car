@@ -79,7 +79,13 @@ Every vehicle photograph across the entire platform must ALWAYS be displayed com
 4. **Composite Database Indexes (`supabase/migrations/20261211170000_performance_indexes.sql`)**:
    - Added idempotent `(status, created_at DESC)` and sort/join indexes across `organizations`, `branches`, `vehicles`, `leads`, `subscriptions`, and `branch_subscriptions`.
 
+- **Public Homepage Featured Vehicles (`src/lib/data/featured.ts`, `src/app/page.tsx`)**:
+  - `FEATURED_VEHICLES_LIMIT` is `8` so the `grid-cols-1 sm:grid-cols-2 lg:grid-cols-4` layout fills two balanced rows (`4 + 4`) at desktop (`2×4` tablet, `1×8` mobile).
+  - `fetchHomepageFeaturedVehicles` (`revalidate = 3600`, tags `featured`, `vehicles`, `public`) returns active `featured_placements` first and backfills remaining slots up to `8` from remaining triple-gated approved vehicles (`vehicle.status = 'approved'`, `branch.status = 'approved'`, `organization.status = 'approved'`, `is_deleted != true`) ordered by rating and recency, degrading gracefully when fewer than 8 vehicles exist.
+
 ### Performance Changelog
+- **2026-12-11 (Homepage 4×2 Featured Vehicles Grid Fix)**:
+  - Increased homepage featured vehicle limit from `6` to `8` (`FEATURED_VEHICLES_LIMIT`) with triple-gated approved backfill (`src/lib/data/featured.ts`, `src/app/page.tsx`) and `h-full` card alignment.
 - **2026-12-11 (Site-Wide Query, Cache, Auth & Index Optimization)**:
   - Deduplicated per-request `admin_roles` lookups in `src/lib/security/auth.ts`.
   - Parallelized and slimmed `/admin/vendors`, added `safeUnstableCache` (`60s` + tag invalidations) across admin lists, and deferred client table search filtering.
