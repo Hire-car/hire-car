@@ -38,6 +38,14 @@ export const getCachedVehicleDetails = unstable_cache(
       return null;
     }
 
+    // Strict public visibility gate: exclude vehicles whose organization or branch is not approved
+    // (hides pending, suspended, rejected, archived, and soft-deleted branches/vendors from SEO pages)
+    const vehicleOrg = vehicle.organizations as unknown as { status?: string } | null;
+    const vehicleBranch = vehicle.branches as unknown as { status?: string } | null;
+    if (vehicleOrg?.status !== "approved" || vehicleBranch?.status !== "approved") {
+      return null;
+    }
+
     const [vendorSubRes, reviewsRes] = await Promise.all([
       supabase
         .from("subscriptions")
@@ -112,14 +120,14 @@ export const getCachedSimilarVehicles = unstable_cache(
       const selectWithSuburb = `
         id, slug, title, make, model, year, seats, fuel, transmission, category,
         price_per_day_aud, offer_price_aud, weekly_rate_aud, status, instant_book,
-        organizations!inner(name, slug),
+        organizations!inner(name, slug, status),
         branches!inner(name, city, state, suburb, status),
         vehicle_images(storage_path, approved, sort_order)
       `;
       const selectLegacy = `
         id, slug, title, make, model, year, seats, fuel, transmission, category,
         price_per_day_aud, offer_price_aud, weekly_rate_aud, status, instant_book,
-        organizations!inner(name, slug),
+        organizations!inner(name, slug, status),
         branches!inner(name, city, state, status),
         vehicle_images(storage_path, approved, sort_order)
       `;
@@ -128,6 +136,8 @@ export const getCachedSimilarVehicles = unstable_cache(
         .from("vehicles")
         .select(selectWithSuburb)
         .eq("status", "approved")
+        .eq("organizations.status", "approved")
+        .eq("branches.status", "approved")
         .ilike("branches.city", city)
         .eq(filterCol, filterVal)
         .neq("id", currentVehicleId)
@@ -143,6 +153,8 @@ export const getCachedSimilarVehicles = unstable_cache(
           .from("vehicles")
           .select(selectLegacy)
           .eq("status", "approved")
+          .eq("organizations.status", "approved")
+          .eq("branches.status", "approved")
           .ilike("branches.city", city)
           .eq(filterCol, filterVal)
           .neq("id", currentVehicleId)
