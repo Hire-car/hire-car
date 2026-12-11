@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, useRef, useMemo, type ReactNode } from "react";
+import { useCallback, useState, useEffect, useRef, useMemo, type ReactNode } from "react";
 import {
   ChevronDown,
   X,
@@ -221,17 +221,46 @@ export function FilterSidebar({
   const [remoteLoading, setRemoteLoading] = useState(false);
   const locationBoxRef = useRef<HTMLDivElement>(null);
 
-  // Price inputs local state (synchronised with slider & filters)
+  // Price inputs & slider state: decouple 60fps live drag values from committed URL/API filters
   const priceMode: PriceModeFilter = normalized.priceMode;
   const maxCeiling = priceMode === "weekly" ? WEEKLY_PRICE_MAX : DAILY_PRICE_MAX;
   const sliderStep = priceMode === "weekly" ? 25 : 5;
-  const currentMin = normalized.minPrice ?? 0;
-  const currentMax = Math.min(normalized.maxPrice ?? maxCeiling, maxCeiling);
+  const committedMin = normalized.minPrice ?? 0;
+  const committedMax = Math.min(normalized.maxPrice ?? maxCeiling, maxCeiling);
+
+  const [liveRange, setLiveRange] = useState<{
+    mode: PriceModeFilter;
+    min: number;
+    max: number;
+  } | null>(null);
+  const activeLiveRange = liveRange && liveRange.mode === priceMode ? liveRange : null;
+  const displayMin = activeLiveRange
+    ? Math.max(0, Math.min(activeLiveRange.min, maxCeiling))
+    : committedMin;
+  const displayMax = activeLiveRange
+    ? Math.max(displayMin, Math.min(activeLiveRange.max, maxCeiling))
+    : committedMax;
 
   const [draftMin, setDraftMin] = useState<string | null>(null);
   const [draftMax, setDraftMax] = useState<string | null>(null);
-  const minInput = draftMin ?? String(currentMin);
-  const maxInput = draftMax ?? String(currentMax);
+  const minInput = draftMin ?? String(displayMin);
+  const maxInput = draftMax ?? String(displayMax);
+
+  const priceCommitTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const pendingRangeRef = useRef<{ mode: PriceModeFilter; min: number; max: number } | null>(null);
+
+  const clearPendingPriceCommit = useCallback(() => {
+    if (priceCommitTimerRef.current !== null) {
+      clearTimeout(priceCommitTimerRef.current);
+      priceCommitTimerRef.current = null;
+    }
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      clearPendingPriceCommit();
+    };
+  }, [clearPendingPriceCommit]);
 
   useEffect(() => {
     function handleOutside(e: MouseEvent) {
@@ -302,6 +331,11 @@ export function FilterSidebar({
   };
 
   const clearAllFilters = () => {
+    clearPendingPriceCommit();
+    pendingRangeRef.current = null;
+    setLiveRange(null);
+    setDraftMin(null);
+    setDraftMax(null);
     setLocationQuery("");
     onFilterChange({});
   };
@@ -400,6 +434,9 @@ export function FilterSidebar({
 
   const handlePriceModeChange = (mode: PriceModeFilter) => {
     if (mode === priceMode) return;
+    clearPendingPriceCommit();
+    pendingRangeRef.current = null;
+    setLiveRange(null);
     setDraftMin(null);
     setDraftMax(null);
     applyFilters({
@@ -410,13 +447,45 @@ export function FilterSidebar({
   };
 
   const commitPriceRange = (nextMin: number, nextMax: number) => {
+    clearPendingPriceCommit();
+    pendingRangeRef.current = null;
     const safeMin = Math.max(0, Math.min(Math.floor(nextMin), maxCeiling));
     const safeMax = Math.max(safeMin, Math.min(Math.floor(nextMax), maxCeiling));
+    setLiveRange(null);
+    setDraftMin(null);
+    setDraftMax(null);
+    if (safeMin === committedMin && safeMax === committedMax) {
+      return;
+    }
     applyFilters({
       priceMode,
       minPrice: safeMin > 0 ? safeMin : undefined,
       maxPrice: safeMax < maxCeiling ? safeMax : undefined,
     });
+  };
+
+  const schedulePriceCommit = (nextMin: number, nextMax: number, delayMs = 280) => {
+    const safeMin = Math.max(0, Math.min(Math.floor(nextMin), maxCeiling));
+    const safeMax = Math.max(safeMin, Math.min(Math.floor(nextMax), maxCeiling));
+    const nextRange = { mode: priceMode, min: safeMin, max: safeMax };
+    setLiveRange(nextRange);
+    pendingRangeRef.current = nextRange;
+    clearPendingPriceCommit();
+    priceCommitTimerRef.current = setTimeout(() => {
+      priceCommitTimerRef.current = null;
+      const pending = pendingRangeRef.current;
+      if (pending && pending.mode === priceMode) {
+        commitPriceRange(pending.min, pending.max);
+      }
+    }, delayMs);
+  };
+
+  const flushPendingPriceCommit = () => {
+    clearPendingPriceCommit();
+    const pending = pendingRangeRef.current;
+    if (pending && pending.mode === priceMode) {
+      commitPriceRange(pending.min, pending.max);
+    }
   };
 
   const toggleSeat = (seatVal: number) => {
@@ -550,9 +619,9 @@ export function FilterSidebar({
     );
   }, [fuelFacet, normalized.fuels]);
 
-  // Dual slider percentage positions
-  const minPercent = Math.round((currentMin / maxCeiling) * 100);
-  const maxPercent = Math.round((currentMax / maxCeiling) * 100);
+  // Dual slider percentage positions (bound to live drag values for 60fps feedback)
+  const minPercent = Math.round((displayMin / maxCeiling) * 100);
+  const maxPercent = Math.round((displayMax / maxCeiling) * 100);
 
   const locationScopeLabel =
     normalized.locationMode === "specific" && normalized.locations.length > 0
@@ -877,20 +946,28 @@ export function FilterSidebar({
                   id="filter-price-min"
                   type="number"
                   min={0}
-                  max={currentMax}
+                  max={displayMax}
                   step={sliderStep}
                   value={minInput}
-                  onBlur={() => setDraftMin(null)}
+                  onBlur={() => {
+                    setDraftMin(null);
+                    flushPendingPriceCommit();
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") {
+                      flushPendingPriceCommit();
+                    }
+                  }}
                   onChange={(e) => {
                     const raw = e.target.value;
                     setDraftMin(raw);
                     if (raw === "") {
-                      commitPriceRange(0, currentMax);
+                      schedulePriceCommit(0, displayMax, 300);
                       return;
                     }
                     const parsed = Number(raw);
                     if (Number.isFinite(parsed) && parsed >= 0) {
-                      commitPriceRange(Math.min(parsed, currentMax), currentMax);
+                      schedulePriceCommit(Math.min(parsed, displayMax), displayMax, 300);
                     }
                   }}
                   className="w-full rounded-lg border border-slate-200 bg-white pl-6 pr-2 py-1.5 text-xs font-semibold text-slate-900 focus:border-[#ea580c] focus:outline-none focus:ring-2 focus:ring-[#ea580c]/20"
@@ -911,21 +988,29 @@ export function FilterSidebar({
                 <input
                   id="filter-price-max"
                   type="number"
-                  min={currentMin}
+                  min={displayMin}
                   max={maxCeiling}
                   step={sliderStep}
                   value={maxInput}
-                  onBlur={() => setDraftMax(null)}
+                  onBlur={() => {
+                    setDraftMax(null);
+                    flushPendingPriceCommit();
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") {
+                      flushPendingPriceCommit();
+                    }
+                  }}
                   onChange={(e) => {
                     const raw = e.target.value;
                     setDraftMax(raw);
                     if (raw === "") {
-                      commitPriceRange(currentMin, maxCeiling);
+                      schedulePriceCommit(displayMin, maxCeiling, 300);
                       return;
                     }
                     const parsed = Number(raw);
                     if (Number.isFinite(parsed) && parsed >= 0) {
-                      commitPriceRange(currentMin, Math.max(parsed, currentMin));
+                      schedulePriceCommit(displayMin, Math.max(parsed, displayMin), 300);
                     }
                   }}
                   className="w-full rounded-lg border border-slate-200 bg-white pl-6 pr-2 py-1.5 text-xs font-semibold text-slate-900 focus:border-[#ea580c] focus:outline-none focus:ring-2 focus:ring-[#ea580c]/20"
@@ -951,12 +1036,17 @@ export function FilterSidebar({
               min={0}
               max={maxCeiling}
               step={sliderStep}
-              value={currentMin}
+              value={displayMin}
               onChange={(e) => {
-                const nextMin = Math.min(Number(e.target.value), currentMax);
+                const nextMin = Math.min(Number(e.target.value), displayMax);
                 setDraftMin(null);
-                commitPriceRange(nextMin, currentMax);
+                schedulePriceCommit(nextMin, displayMax);
               }}
+              onPointerUp={flushPendingPriceCommit}
+              onMouseUp={flushPendingPriceCommit}
+              onTouchEnd={flushPendingPriceCommit}
+              onKeyUp={flushPendingPriceCommit}
+              onBlur={flushPendingPriceCommit}
               className="pointer-events-none absolute inset-x-0 w-full appearance-none bg-transparent [&::-webkit-slider-thumb]:pointer-events-auto [&::-webkit-slider-thumb]:h-4 [&::-webkit-slider-thumb]:w-4 [&::-webkit-slider-thumb]:appearance-none [&::-webkit-slider-thumb]:rounded-full [&::-webkit-slider-thumb]:bg-[#ea580c] [&::-webkit-slider-thumb]:border-2 [&::-webkit-slider-thumb]:border-white [&::-webkit-slider-thumb]:shadow-md [&::-moz-range-thumb]:pointer-events-auto [&::-moz-range-thumb]:h-4 [&::-moz-range-thumb]:w-4 [&::-moz-range-thumb]:rounded-full [&::-moz-range-thumb]:bg-[#ea580c] [&::-moz-range-thumb]:border-2 [&::-moz-range-thumb]:border-white"
             />
             <input
@@ -965,12 +1055,17 @@ export function FilterSidebar({
               min={0}
               max={maxCeiling}
               step={sliderStep}
-              value={currentMax}
+              value={displayMax}
               onChange={(e) => {
-                const nextMax = Math.max(Number(e.target.value), currentMin);
+                const nextMax = Math.max(Number(e.target.value), displayMin);
                 setDraftMax(null);
-                commitPriceRange(currentMin, nextMax);
+                schedulePriceCommit(displayMin, nextMax);
               }}
+              onPointerUp={flushPendingPriceCommit}
+              onMouseUp={flushPendingPriceCommit}
+              onTouchEnd={flushPendingPriceCommit}
+              onKeyUp={flushPendingPriceCommit}
+              onBlur={flushPendingPriceCommit}
               className="pointer-events-none absolute inset-x-0 w-full appearance-none bg-transparent [&::-webkit-slider-thumb]:pointer-events-auto [&::-webkit-slider-thumb]:h-4 [&::-webkit-slider-thumb]:w-4 [&::-webkit-slider-thumb]:appearance-none [&::-webkit-slider-thumb]:rounded-full [&::-webkit-slider-thumb]:bg-[#ea580c] [&::-webkit-slider-thumb]:border-2 [&::-webkit-slider-thumb]:border-white [&::-webkit-slider-thumb]:shadow-md [&::-moz-range-thumb]:pointer-events-auto [&::-moz-range-thumb]:h-4 [&::-moz-range-thumb]:w-4 [&::-moz-range-thumb]:rounded-full [&::-moz-range-thumb]:bg-[#ea580c] [&::-moz-range-thumb]:border-2 [&::-moz-range-thumb]:border-white"
             />
           </div>
