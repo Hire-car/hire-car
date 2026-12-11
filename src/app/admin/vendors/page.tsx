@@ -3,6 +3,7 @@ import { requireAdminRole } from "@/lib/security/auth";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { Badge } from "@/components/ui/badge";
 import { AdminVendorsTable, type PlanOption, type VendorRow } from "./vendors-table";
+import { CreateVendorBranchModal } from "./create-vendor-modal";
 import { moderateVendor } from "../actions";
 
 export const metadata = {
@@ -62,7 +63,7 @@ export default async function AdminVendorsPage({ searchParams }: AdminVendorsPag
       .order("vehicle_limit", { ascending: true, nullsFirst: false }),
     supabase
       .from("branch_subscriptions")
-      .select("branch_id, plan_code, status")
+      .select("branch_id, plan_code, status, payment_source")
       .eq("status", "active"),
     supabase.from("organizations").select("id", { count: "exact", head: true }).eq("status", "pending"),
     supabase.from("organizations").select("id", { count: "exact", head: true }).eq("status", "approved"),
@@ -81,8 +82,21 @@ export default async function AdminVendorsPage({ searchParams }: AdminVendorsPag
   }));
 
   const branchPlanMap = new Map<string, string>();
+  const branchPaymentSourceMap = new Map<string, string>();
   if (!branchSubsRes.error && branchSubsRes.data) {
     for (const bs of branchSubsRes.data) {
+      branchPlanMap.set(bs.branch_id, bs.plan_code);
+      if ("payment_source" in bs && typeof bs.payment_source === "string") {
+        branchPaymentSourceMap.set(bs.branch_id, bs.payment_source);
+      }
+    }
+  } else if (branchSubsRes.error) {
+    // Graceful fallback if payment_source column is not yet present
+    const legacyBranchSubs = await supabase
+      .from("branch_subscriptions")
+      .select("branch_id, plan_code, status")
+      .eq("status", "active");
+    for (const bs of legacyBranchSubs.data ?? []) {
       branchPlanMap.set(bs.branch_id, bs.plan_code);
     }
   }
@@ -168,6 +182,7 @@ export default async function AdminVendorsPage({ searchParams }: AdminVendorsPag
         state: b.state,
         status: b.status,
         planCode: branchPlanMap.get(b.id) ?? activeOrgPlan,
+        paymentSource: branchPaymentSourceMap.get(b.id) ?? null,
         activeVehicleCount: vehicleCountByBranch.get(b.id) ?? 0,
       })),
     };
@@ -175,11 +190,14 @@ export default async function AdminVendorsPage({ searchParams }: AdminVendorsPag
 
   return (
     <div className="space-y-6">
-      <section className="rounded-xl border border-border bg-card p-6 shadow-sm">
-        <h1 className="text-2xl font-semibold text-foreground">Vendor &amp; Branch Management</h1>
-        <p className="mt-2 text-muted-foreground">
-          Search vendors by email, manage branch lifecycle statuses, and dynamically assign subscription plans. All actions are recorded in the admin audit log.
-        </p>
+      <section className="rounded-xl border border-border bg-card p-6 shadow-sm flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+        <div>
+          <h1 className="text-2xl font-semibold text-foreground">Vendor &amp; Branch Management</h1>
+          <p className="mt-2 text-muted-foreground">
+            Create vendors with their first branch, manage branch lifecycle statuses, and dynamically assign manual or subscription plans. All actions are recorded in the admin audit log.
+          </p>
+        </div>
+        <CreateVendorBranchModal plans={plans} />
       </section>
 
       {/* Status Tabs */}

@@ -15,6 +15,7 @@ const mockAuthState = {
 
 const mockDb = {
   plans: new Map<string, { code: string; name: string; vehicle_limit: number | null }>(),
+  organizations: new Map<string, Record<string, unknown>>(),
   branches: new Map<string, Record<string, unknown>>(),
   vehicles: new Map<string, Record<string, unknown>>(),
   branch_subscriptions: new Map<string, Record<string, unknown>>(),
@@ -22,7 +23,13 @@ const mockDb = {
   admin_action_logs: [] as Array<Record<string, unknown>>,
   search_index_jobs: [] as Array<Record<string, unknown>>,
   hardDeleteCalled: false,
+  rpcMode: "ok" as "ok" | "missing",
+  failBranchInsert: false,
 };
+
+const mockDeleteVehicleDocument = vi.fn(
+  async (vehicleId: string) => ({ deleted: Boolean(vehicleId) }),
+);
 
 vi.mock("next/cache", () => ({
   revalidatePath: vi.fn(),
@@ -61,13 +68,112 @@ vi.mock("@/lib/search/typesense", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/search/typesense")>();
   return {
     ...actual,
+    deleteVehicleDocument: (...args: Parameters<typeof actual.deleteVehicleDocument>) =>
+      mockDeleteVehicleDocument(...args),
     processSearchIndexJobs: vi.fn(async () => ({ processed: 0, errors: [] })),
   };
 });
 
 function createMockSupabase() {
   return {
+    async rpc(fnName: string, params: Record<string, unknown>) {
+      if (fnName === "admin_create_vendor_and_branch") {
+        if (mockDb.rpcMode === "missing") {
+          return {
+            data: null,
+            error: { code: "PGRST202", message: "Could not find the function" },
+          };
+        }
+        const plan = mockDb.plans.get(String(params.p_plan_code));
+        if (!plan) {
+          return {
+            data: null,
+            error: { code: "P0001", message: `Plan "${params.p_plan_code}" does not exist` },
+          };
+        }
+        const orgId = "30000000-0000-4000-8000-000000000001";
+        const branchId = "b0000000-0000-4000-8000-000000000099";
+        const subId = "s0000000-0000-4000-8000-000000000099";
+        mockDb.organizations.set(orgId, {
+          id: orgId,
+          name: params.p_org_name,
+          slug: params.p_org_slug,
+          abn: params.p_org_abn,
+          billing_email: params.p_org_billing_email,
+          status: params.p_org_status,
+        });
+        mockDb.branches.set(branchId, {
+          id: branchId,
+          organization_id: orgId,
+          name: params.p_branch_name,
+          city: params.p_branch_city,
+          state: params.p_branch_state,
+          address: params.p_branch_address,
+          status: params.p_branch_status,
+        });
+        mockDb.branch_subscriptions.set(branchId, {
+          id: subId,
+          branch_id: branchId,
+          organization_id: orgId,
+          plan_code: plan.code,
+          status: "active",
+          payment_source: "manual_offline",
+          assigned_by_admin_id: params.p_admin_user_id,
+        });
+        mockDb.admin_action_logs.push({
+          admin_user_id: params.p_admin_user_id,
+          target_type: "organization",
+          target_id: orgId,
+          action: "vendor_branch_create",
+          previous_state: {},
+          new_state: { plan_code: plan.code, payment_source: "manual_offline" },
+        });
+        return {
+          data: {
+            organization_id: orgId,
+            organization_slug: params.p_org_slug,
+            branch_id: branchId,
+            branch_subscription_id: subId,
+            plan_code: plan.code,
+            plan_name: plan.name,
+            payment_source: "manual_offline",
+          },
+          error: null,
+        };
+      }
+      return { data: null, error: { code: "PGRST202", message: "Unknown RPC" } };
+    },
     from(table: string) {
+      if (table === "organizations") {
+        return {
+          select: () => ({
+            eq: (col: string, val: string) => ({
+              maybeSingle: async () => {
+                const found = Array.from(mockDb.organizations.values()).find(
+                  (o) => o[col] === val,
+                );
+                return { data: found ?? null, error: null };
+              },
+            }),
+          }),
+          insert: (row: Record<string, unknown>) => ({
+            select: () => ({
+              single: async () => {
+                const id = "30000000-0000-4000-8000-000000000002";
+                const record = { id, ...row };
+                mockDb.organizations.set(id, record);
+                return { data: record, error: null };
+              },
+            }),
+          }),
+          delete: () => ({
+            eq: async (_col: string, id: string) => {
+              mockDb.organizations.delete(id);
+              return { error: null };
+            },
+          }),
+        };
+      }
       if (table === "plans") {
         return {
           select: () => ({
@@ -89,6 +195,19 @@ function createMockSupabase() {
                 data: mockDb.branches.get(id) ?? null,
                 error: null,
               }),
+            }),
+          }),
+          insert: (row: Record<string, unknown>) => ({
+            select: () => ({
+              single: async () => {
+                if (mockDb.failBranchInsert) {
+                  return { data: null, error: { message: "Simulated branch insert error" } };
+                }
+                const id = "b0000000-0000-4000-8000-000000000088";
+                const record = { id, ...row };
+                mockDb.branches.set(id, record);
+                return { data: record, error: null };
+              },
             }),
           }),
           update: (patch: Record<string, unknown>) => ({
@@ -275,13 +394,15 @@ vi.mock("@/lib/supabase/admin", () => ({
 
 import {
   assignBranchPlanAction,
+  createVendorAndBranchAction,
   updateBranchStatusAction,
   updateVehicleStatusAction,
   softDeleteVehicleAction,
 } from "@/app/admin/lifecycle-actions";
-import { getCachedVehicleDetails } from "@/lib/data/public";
+import { getCachedVehicleDetails, getCachedVehicleMetadata } from "@/lib/data/public";
 import { searchVehicles } from "@/lib/search/typesense";
 import { AdminVendorsTable } from "@/app/admin/vendors/vendors-table";
+import { CreateVendorBranchModal } from "@/app/admin/vendors/create-vendor-modal";
 import { AdminListingsTable } from "@/app/admin/listings/listings-table";
 
 describe("Superadmin Panel — Branch Lifecycle, Dynamic Plan Assignment, Vehicle Moderation & Public Visibility", () => {
@@ -290,7 +411,10 @@ describe("Superadmin Panel — Branch Lifecycle, Dynamic Plan Assignment, Vehicl
     vi.clearAllMocks();
     mockAuthState.isAdmin = true;
     mockDb.hardDeleteCalled = false;
+    mockDb.rpcMode = "ok";
+    mockDb.failBranchInsert = false;
     mockDb.plans.clear();
+    mockDb.organizations.clear();
     mockDb.branches.clear();
     mockDb.vehicles.clear();
     mockDb.branch_subscriptions.clear();
@@ -594,6 +718,171 @@ describe("Superadmin Panel — Branch Lifecycle, Dynamic Plan Assignment, Vehicl
       });
       await waitFor(() => {
         expect(container.textContent).toContain("No listings found");
+      });
+    });
+  });
+
+  describe("Superadmin Unified Vendor + Branch + Manual Plan Creation", () => {
+    it("blocks non-admin users from calling createVendorAndBranchAction", async () => {
+      mockAuthState.isAdmin = false;
+
+      const res = await createVendorAndBranchAction(
+        {
+          name: "Unauthorized Motors",
+          billingEmail: "hacker@example.com",
+          abn: "51824753556",
+        },
+        {
+          name: "Main Branch",
+          city: "Sydney",
+          state: "NSW",
+          address: "100 George St, Sydney NSW 2000",
+        },
+        "growth",
+      );
+
+      expect(res.success).toBe(false);
+      expect(res.message).toMatch(/unauthorized/i);
+      expect(mockDb.organizations.size).toBe(0);
+    });
+
+    it("rejects invalid ABN, email, state, and unknown plan codes via Zod & DB validation", async () => {
+      const badAbn = await createVendorAndBranchAction(
+        { name: "Test Cars", billingEmail: "ops@test.com", abn: "12345" },
+        { name: "CBD", city: "Sydney", state: "NSW", address: "100 George St" },
+        "growth",
+      );
+      expect(badAbn.success).toBe(false);
+      expect(badAbn.message).toMatch(/11 digits/i);
+
+      const badPlan = await createVendorAndBranchAction(
+        { name: "Test Cars", billingEmail: "ops@test.com", abn: "51 824 753 556" },
+        { name: "CBD", city: "Sydney", state: "NSW", address: "100 George St" },
+        "nonexistent_tier",
+      );
+      expect(badPlan.success).toBe(false);
+      expect(badPlan.message).toMatch(/does not exist in public\.plans/i);
+    });
+
+    it("creates vendor, first branch, manual_offline plan, and audit log atomically via RPC", async () => {
+      const res = await createVendorAndBranchAction(
+        {
+          name: "Pacific Coast Car Rentals",
+          billingEmail: "ops@pacificrentals.com.au",
+          abn: "51 824 753 556",
+          phone: "+61 412 345 678",
+          status: "approved",
+        },
+        {
+          name: "Sydney Airport Branch",
+          city: "Sydney",
+          state: "NSW",
+          address: "241 O'Riordan St, Mascot NSW 2020",
+          status: "approved",
+        },
+        "growth",
+      );
+
+      expect(res.success).toBe(true);
+      expect(res.data?.paymentSource).toBe("manual_offline");
+      expect(res.data?.planCode).toBe("growth");
+      expect(mockDb.organizations.size).toBe(1);
+      expect(mockDb.branch_subscriptions.get(res.data!.branchId)?.payment_source).toBe(
+        "manual_offline",
+      );
+      expect(mockDb.admin_action_logs).toHaveLength(1);
+      expect(mockDb.admin_action_logs[0]).toMatchObject({
+        target_type: "organization",
+        action: "vendor_branch_create",
+      });
+    });
+
+    it("rolls back created organization if branch creation fails on fallback path", async () => {
+      mockDb.rpcMode = "missing";
+      mockDb.failBranchInsert = true;
+
+      const res = await createVendorAndBranchAction(
+        {
+          name: "Rollback Test Rentals",
+          billingEmail: "rollback@example.com",
+          abn: "51824753556",
+        },
+        {
+          name: "Broken Branch",
+          city: "Perth",
+          state: "WA",
+          address: "10 St Georges Tce, Perth WA 6000",
+        },
+        "starter",
+      );
+
+      expect(res.success).toBe(false);
+      expect(mockDb.organizations.size).toBe(0);
+    });
+
+    it("evicts vehicle from Typesense immediately on suspend/delete and blocks SEO metadata leak", async () => {
+      const res = await updateVehicleStatusAction(VEHICLE_ID, "suspended");
+      expect(res.success).toBe(true);
+      expect(mockDeleteVehicleDocument).toHaveBeenCalledWith(VEHICLE_ID);
+
+      // Triple-Gate SEO metadata check: suspended vehicle returns null metadata (zero title leak)
+      const meta = await getCachedVehicleMetadata("2023-mercedes-c200-sydney");
+      expect(meta).toBeNull();
+
+      // Re-approve vehicle, then soft-delete its branch — Triple-Gate must STILL hide metadata
+      await updateVehicleStatusAction(VEHICLE_ID, "approved");
+      const v = mockDb.vehicles.get(VEHICLE_ID)!;
+      mockDb.vehicles.set(VEHICLE_ID, {
+        ...v,
+        status: "approved",
+        branches: { id: BRANCH_ACTIVE_ID, name: "Sydney CBD Branch", city: "Sydney", state: "NSW", status: "deleted" },
+      });
+      const deletedBranchMeta = await getCachedVehicleMetadata("2023-mercedes-c200-sydney");
+      expect(deletedBranchMeta).toBeNull();
+    });
+
+    it("renders CreateVendorBranchModal with dynamic plans and Manual / Offline indicator", async () => {
+      const { getByTestId, getByLabelText } = render(
+        <CreateVendorBranchModal
+          plans={[
+            { code: "starter", name: "Starter", vehicleLimit: 10 },
+            { code: "growth", name: "Growth", vehicleLimit: 20 },
+            { code: "pro", name: "Pro", vehicleLimit: 50 },
+          ]}
+        />,
+      );
+
+      fireEvent.click(getByTestId("open-create-vendor-modal"));
+
+      await waitFor(() => {
+        expect(getByTestId("manual-offline-indicator").textContent).toContain(
+          "Manual / Offline Payment",
+        );
+      });
+
+      fireEvent.change(getByLabelText("Vendor / Business Name *"), {
+        target: { value: "Gold Coast Drive" },
+      });
+      fireEvent.change(getByLabelText("Billing Email *"), {
+        target: { value: "admin@goldcoastdrive.com.au" },
+      });
+      fireEvent.change(getByLabelText("ABN (11 Digits) *"), {
+        target: { value: "51 824 753 556" },
+      });
+      fireEvent.change(getByLabelText("Branch Name *"), {
+        target: { value: "Surfers Paradise Branch" },
+      });
+      fireEvent.change(getByLabelText("City / Location *"), {
+        target: { value: "Gold Coast" },
+      });
+      fireEvent.change(getByLabelText("Physical Street Address *"), {
+        target: { value: "50 Cavill Ave, Surfers Paradise QLD 4217" },
+      });
+
+      fireEvent.click(getByTestId("submit-create-vendor-btn"));
+
+      await waitFor(() => {
+        expect(mockDb.organizations.size).toBe(1);
       });
     });
   });

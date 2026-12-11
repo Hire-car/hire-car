@@ -62,6 +62,7 @@ export interface VendorBranchRow {
   state: string;
   status: string;
   planCode: string | null;
+  paymentSource?: string | null;
   activeVehicleCount: number;
 }
 
@@ -100,9 +101,26 @@ function getStatusBadgeClass(status: string): string {
       return "bg-red-50 text-red-700 border-red-200";
     case "deleted":
     case "archived":
-      return "bg-slate-100 text-slate-600 border-slate-200";
+      return "bg-slate-900 text-white border-slate-900";
     default:
       return "bg-slate-100 text-slate-600 border-slate-200";
+  }
+}
+
+function getStatusDotClass(status: string): string {
+  switch (status) {
+    case "approved":
+      return "bg-emerald-500";
+    case "pending":
+      return "bg-amber-500";
+    case "suspended":
+    case "rejected":
+      return "bg-red-500";
+    case "deleted":
+    case "archived":
+      return "bg-slate-300";
+    default:
+      return "bg-slate-400";
   }
 }
 
@@ -380,8 +398,12 @@ export function AdminVendorsTable({
                                     <Badge
                                       variant="outline"
                                       data-testid={`branch-status-badge-${branch.id}`}
-                                      className={`capitalize text-xs font-semibold ${getStatusBadgeClass(branch.status)}`}
+                                      className={`capitalize text-xs font-semibold inline-flex items-center gap-1.5 ${getStatusBadgeClass(branch.status)}`}
                                     >
+                                      <span
+                                        aria-hidden="true"
+                                        className={`h-2 w-2 rounded-full ${getStatusDotClass(branch.status)}`}
+                                      />
                                       {branch.status}
                                     </Badge>
                                   </td>
@@ -431,6 +453,13 @@ export function AdminVendorsTable({
                                         Assign Plan
                                       </Button>
                                     </div>
+                                    {branch.paymentSource === "manual_offline" && (
+                                      <div className="mt-1">
+                                        <span className="inline-flex items-center rounded-md bg-blue-50 border border-blue-200 px-1.5 py-0.5 text-[10px] font-medium text-blue-700">
+                                          Manual / Offline
+                                        </span>
+                                      </div>
+                                    )}
                                   </td>
                                   <td className="px-4 py-3 text-right">
                                     <DropdownMenu>

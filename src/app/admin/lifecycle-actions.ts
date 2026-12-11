@@ -4,19 +4,38 @@ import { revalidatePath } from "next/cache";
 import { requireAdminRole } from "@/lib/security/auth";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { invalidatePseoForVehicle } from "@/lib/seo/vehicle-invalidation";
-import { processSearchIndexJobs } from "@/lib/search/typesense";
+import {
+  deleteVehicleDocument,
+  processSearchIndexJobs,
+} from "@/lib/search/typesense";
 import {
   assignBranchPlanSchema,
+  createVendorAndBranchSchema,
   updateBranchStatusSchema,
   updateVehicleStatusSchema,
   softDeleteVehicleSchema,
   type AdminActionResponse,
   type BranchLifecycleStatus,
+  type CreateVendorBranchInput,
+  type CreateVendorOrgInput,
   type VehicleLifecycleStatus,
 } from "@/lib/validation/admin-panel";
 
-type AdminActionType = "status_change" | "delete" | "plan_assign";
-type AdminTargetType = "branch" | "vehicle";
+type AdminActionType =
+  | "status_change"
+  | "delete"
+  | "plan_assign"
+  | "vendor_branch_create";
+type AdminTargetType = "branch" | "vehicle" | "organization";
+
+function slugifyAdminValue(value: string): string {
+  const base = value
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 60);
+  return base || "item";
+}
 
 function isMissingColumnOrTableError(
   error: { code?: string | null; message?: string | null } | null | undefined,
@@ -25,9 +44,11 @@ function isMissingColumnOrTableError(
   return (
     error.code === "42P01" ||
     error.code === "PGRST205" ||
+    error.code === "PGRST202" ||
     error.code === "42703" ||
     error.code === "PGRST204" ||
     error.code === "22P02" ||
+    error.code === "42883" ||
     Boolean(
       error.message?.includes("does not exist") ||
         error.message?.includes("invalid input value for enum") ||
@@ -182,7 +203,7 @@ export async function assignBranchPlanAction(
     }
 
     const now = new Date().toISOString();
-    const { error: upsertErr } = await supabase
+    let { error: upsertErr } = await supabase
       .from("branch_subscriptions")
       .upsert(
         {
@@ -190,11 +211,29 @@ export async function assignBranchPlanAction(
           organization_id: branch.organization_id,
           plan_code: plan.code,
           status: "active",
+          payment_source: "manual_offline",
           assigned_by_admin_id: auth.user.id,
           updated_at: now,
         },
         { onConflict: "branch_id" },
       );
+
+    if (upsertErr && isMissingColumnOrTableError(upsertErr)) {
+      const retry = await supabase
+        .from("branch_subscriptions")
+        .upsert(
+          {
+            branch_id: validBranchId,
+            organization_id: branch.organization_id,
+            plan_code: plan.code,
+            status: "active",
+            assigned_by_admin_id: auth.user.id,
+            updated_at: now,
+          },
+          { onConflict: "branch_id" },
+        );
+      upsertErr = retry.error;
+    }
 
     if (upsertErr) {
       return {
@@ -464,6 +503,11 @@ export async function updateBranchStatusAction(
 
   if (branchVehicles && branchVehicles.length > 0) {
     const operation = targetStatus === "approved" ? "upsert" : "delete";
+    if (operation === "delete") {
+      await Promise.all(
+        branchVehicles.map((v) => deleteVehicleDocument(v.id).catch(() => {})),
+      );
+    }
     await supabase
       .from("search_index_jobs")
       .insert(
@@ -583,7 +627,8 @@ export async function softDeleteVehicleAction(
     }
   }
 
-  // Remove from public search index & invalidate pSEO pages
+  // Remove from public search index immediately & invalidate pSEO pages
+  await deleteVehicleDocument(validVehicleId).catch(() => {});
   await supabase
     .from("search_index_jobs")
     .insert({
@@ -706,6 +751,9 @@ export async function updateVehicleStatusAction(
   }
 
   const indexOp = targetStatus === "approved" ? "upsert" : "delete";
+  if (indexOp === "delete") {
+    await deleteVehicleDocument(validVehicleId).catch(() => {});
+  }
   await supabase
     .from("search_index_jobs")
     .insert({
@@ -743,5 +791,269 @@ export async function updateVehicleStatusAction(
     success: true,
     message: `Vehicle "${vehicle.title}" ${verbMap[targetStatus]} successfully.`,
     data: { vehicleId: validVehicleId, status: targetStatus },
+  };
+}
+
+export interface CreateVendorAndBranchResult {
+  organizationId: string;
+  organizationSlug: string;
+  branchId: string;
+  branchSubscriptionId: string | null;
+  planCode: string;
+  planName: string;
+  paymentSource: "manual_offline";
+}
+
+/**
+ * Superadmin transactional onboarding flow:
+ * Creates a new Vendor (Organization), its first Branch, and immediately assigns
+ * a dynamic subscription plan from `public.plans` (Manual / Offline — bypasses Stripe checkout).
+ */
+export async function createVendorAndBranchAction(
+  orgData: CreateVendorOrgInput,
+  branchData: CreateVendorBranchInput,
+  planCode: string,
+): Promise<AdminActionResponse<CreateVendorAndBranchResult>> {
+  const auth = await authorizeAdminAction();
+  if ("errorResponse" in auth) {
+    return auth.errorResponse as AdminActionResponse<CreateVendorAndBranchResult>;
+  }
+
+  const parsed = createVendorAndBranchSchema.safeParse({
+    orgData,
+    branchData,
+    planCode,
+  });
+
+  if (!parsed.success) {
+    return {
+      success: false,
+      message: parsed.error.issues[0]?.message || "Invalid vendor, branch, or plan details.",
+    };
+  }
+
+  const { orgData: validOrg, branchData: validBranch, planCode: validPlanCode } = parsed.data;
+  const supabase = createAdminClient();
+
+  // 1. Verify plan exists dynamically in public.plans (never hardcoded)
+  const { data: plan, error: planErr } = await supabase
+    .from("plans")
+    .select("code, name, vehicle_limit")
+    .eq("code", validPlanCode)
+    .maybeSingle();
+
+  if (planErr || !plan) {
+    return {
+      success: false,
+      message: `Plan "${validPlanCode}" does not exist in public.plans.`,
+    };
+  }
+
+  // 2. Generate collision-safe slugs
+  const baseOrgSlug = slugifyAdminValue(validOrg.name);
+  let orgSlug = baseOrgSlug;
+  const { data: existingSlug } = await supabase
+    .from("organizations")
+    .select("id")
+    .eq("slug", orgSlug)
+    .maybeSingle();
+
+  if (existingSlug) {
+    orgSlug = `${baseOrgSlug}-${Date.now().toString(36).slice(-5)}`;
+  }
+
+  const branchSlug = slugifyAdminValue(`${validBranch.name}-${validBranch.city}`);
+
+  // 3. Primary path: atomic single-transaction DB RPC
+  const rpcResult =
+    typeof supabase.rpc === "function"
+      ? await supabase.rpc("admin_create_vendor_and_branch", {
+          p_admin_user_id: auth.user.id,
+          p_org_name: validOrg.name,
+          p_org_slug: orgSlug,
+          p_org_abn: validOrg.abn,
+          p_org_billing_email: validOrg.billingEmail,
+          p_org_phone: validOrg.phone || null,
+          p_org_status: validOrg.status,
+          p_branch_name: validBranch.name,
+          p_branch_slug: branchSlug,
+          p_branch_city: validBranch.city,
+          p_branch_state: validBranch.state,
+          p_branch_address: validBranch.address,
+          p_branch_phone: validBranch.phone || validOrg.phone || null,
+          p_branch_status: validBranch.status,
+          p_plan_code: plan.code,
+        })
+      : { data: null, error: { code: "PGRST202", message: "rpc unavailable" } };
+
+  if (!rpcResult.error && rpcResult.data) {
+    const payload = rpcResult.data as {
+      organization_id: string;
+      organization_slug?: string;
+      branch_id: string;
+      branch_subscription_id?: string | null;
+      plan_code?: string;
+      plan_name?: string;
+    };
+
+    revalidatePath("/admin/vendors");
+    revalidatePath("/admin/branches");
+    revalidatePath("/admin/billing");
+    revalidatePath("/admin");
+
+    return {
+      success: true,
+      message: `Created vendor "${validOrg.name}", branch "${validBranch.name}", and assigned ${plan.name} (Manual / Offline).`,
+      data: {
+        organizationId: payload.organization_id,
+        organizationSlug: payload.organization_slug ?? orgSlug,
+        branchId: payload.branch_id,
+        branchSubscriptionId: payload.branch_subscription_id ?? null,
+        planCode: payload.plan_code ?? plan.code,
+        planName: payload.plan_name ?? plan.name,
+        paymentSource: "manual_offline",
+      },
+    };
+  }
+
+  if (rpcResult.error && !isMissingColumnOrTableError(rpcResult.error)) {
+    return {
+      success: false,
+      message: `Failed to create vendor and branch: ${rpcResult.error.message}`,
+    };
+  }
+
+  // 4. Fallback path when RPC is not yet deployed: sequential insert with compensating rollback
+  const now = new Date().toISOString();
+  const { data: createdOrg, error: orgErr } = await supabase
+    .from("organizations")
+    .insert({
+      name: validOrg.name,
+      slug: orgSlug,
+      abn: validOrg.abn,
+      billing_email: validOrg.billingEmail,
+      phone: validOrg.phone || null,
+      address: validBranch.address,
+      status: validOrg.status,
+      verified_at: validOrg.status === "approved" ? now : null,
+      created_at: now,
+      updated_at: now,
+    })
+    .select("id, slug")
+    .single();
+
+  if (orgErr || !createdOrg) {
+    return {
+      success: false,
+      message: `Failed to create vendor organization: ${orgErr?.message || "Unknown error"}`,
+    };
+  }
+
+  const { data: createdBranch, error: branchErr } = await supabase
+    .from("branches")
+    .insert({
+      organization_id: createdOrg.id,
+      name: validBranch.name,
+      slug: branchSlug,
+      city: validBranch.city,
+      state: validBranch.state,
+      address: validBranch.address,
+      phone: validBranch.phone || validOrg.phone || null,
+      status: validBranch.status,
+      created_at: now,
+      updated_at: now,
+    })
+    .select("id")
+    .single();
+
+  if (branchErr || !createdBranch) {
+    // Compensating rollback so we never leave an orphaned organization
+    await supabase.from("organizations").delete().eq("id", createdOrg.id);
+    return {
+      success: false,
+      message: `Failed to create first branch: ${branchErr?.message || "Unknown error"}`,
+    };
+  }
+
+  let branchSubId: string | null = null;
+  let { data: createdSub, error: subErr } = await supabase
+    .from("branch_subscriptions")
+    .insert({
+      branch_id: createdBranch.id,
+      organization_id: createdOrg.id,
+      plan_code: plan.code,
+      status: "active",
+      payment_source: "manual_offline",
+      assigned_by_admin_id: auth.user.id,
+      created_at: now,
+      updated_at: now,
+    })
+    .select("id")
+    .single();
+
+  if (subErr && isMissingColumnOrTableError(subErr)) {
+    const retry = await supabase
+      .from("branch_subscriptions")
+      .insert({
+        branch_id: createdBranch.id,
+        organization_id: createdOrg.id,
+        plan_code: plan.code,
+        status: "active",
+        assigned_by_admin_id: auth.user.id,
+        created_at: now,
+        updated_at: now,
+      })
+      .select("id")
+      .single();
+    createdSub = retry.data;
+    subErr = retry.error;
+  }
+
+  if (subErr) {
+    await supabase.from("organizations").delete().eq("id", createdOrg.id);
+    return {
+      success: false,
+      message: `Failed to assign manual subscription plan: ${subErr.message}`,
+    };
+  }
+
+  branchSubId = createdSub?.id ?? null;
+
+  await recordAdminActionLog({
+    adminUserId: auth.user.id,
+    targetType: "organization",
+    targetId: createdOrg.id,
+    action: "vendor_branch_create",
+    previousState: {},
+    newState: {
+      organization_id: createdOrg.id,
+      organization_name: validOrg.name,
+      organization_status: validOrg.status,
+      branch_id: createdBranch.id,
+      branch_name: validBranch.name,
+      branch_status: validBranch.status,
+      plan_code: plan.code,
+      plan_name: plan.name,
+      payment_source: "manual_offline",
+    },
+  });
+
+  revalidatePath("/admin/vendors");
+  revalidatePath("/admin/branches");
+  revalidatePath("/admin/billing");
+  revalidatePath("/admin");
+
+  return {
+    success: true,
+    message: `Created vendor "${validOrg.name}", branch "${validBranch.name}", and assigned ${plan.name} (Manual / Offline).`,
+    data: {
+      organizationId: createdOrg.id,
+      organizationSlug: createdOrg.slug,
+      branchId: createdBranch.id,
+      branchSubscriptionId: branchSubId,
+      planCode: plan.code,
+      planName: plan.name,
+      paymentSource: "manual_offline",
+    },
   };
 }
