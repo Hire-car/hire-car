@@ -14,31 +14,45 @@ export const getActiveFeaturedVehicles = unstable_cache(
   const supabase = createAdminClient();
   const now = new Date().toISOString();
 
-  let query = supabase
-    .from("featured_placements")
-    .select(`
-      id, city, vehicle_id,
-      vehicles!inner(
-        id, slug, title, make, model, year, seats, fuel, transmission, category,
-        price_per_day_aud, weekly_rate_aud, monthly_rate_aud, daily_distance_limit_km,
-        extra_distance_fee_aud, instant_book, status,
-        branches!inner(name, city, state, status),
-        organizations!inner(name, slug, status, logo_url, verified_at),
-        vehicle_images(storage_path, approved, sort_order),
-        vehicle_features(feature)
-      )
-    `)
-    .lte("starts_at", now)
-    .gte("ends_at", now)
-    .eq("vehicles.status", "approved")
-    .eq("vehicles.branches.status", "approved")
-    .eq("vehicles.organizations.status", "approved");
+  const buildQuery = (includeSuburb: boolean) => {
+    const branchCols = includeSuburb
+      ? "name, city, state, suburb, status"
+      : "name, city, state, status";
+    let q = supabase
+      .from("featured_placements")
+      .select(`
+        id, city, vehicle_id,
+        vehicles!inner(
+          id, slug, title, make, model, year, seats, fuel, transmission, category,
+          price_per_day_aud, weekly_rate_aud, monthly_rate_aud, daily_distance_limit_km,
+          extra_distance_fee_aud, instant_book, status,
+          branches!inner(${branchCols}),
+          organizations!inner(name, slug, status, logo_url, verified_at),
+          vehicle_images(storage_path, approved, sort_order),
+          vehicle_features(feature)
+        )
+      `)
+      .lte("starts_at", now)
+      .gte("ends_at", now)
+      .eq("vehicles.status", "approved")
+      .eq("vehicles.branches.status", "approved")
+      .eq("vehicles.organizations.status", "approved");
 
-  if (city) {
-    query = query.or(`city.is.null,city.ilike.${city}`);
+    if (city) {
+      q = q.or(`city.is.null,city.ilike.${city}`);
+    }
+    return q.limit(12);
+  };
+
+  let { data, error } = await buildQuery(true);
+  if (
+    error &&
+    (error.code === "42703" || error.code === "PGRST204" || error.message.includes("suburb"))
+  ) {
+    const fallbackRes = await buildQuery(false);
+    data = fallbackRes.data as typeof data;
+    error = fallbackRes.error;
   }
-
-  const { data, error } = await query.limit(12);
 
   if (error || !data) {
     return [];
@@ -61,7 +75,7 @@ export const getActiveFeaturedVehicles = unstable_cache(
     daily_distance_limit_km: number | null;
     extra_distance_fee_aud: number | null;
     instant_book: boolean;
-    branches: { name: string; city: string; state: string };
+    branches: { name: string; city: string; state: string; suburb?: string | null };
     organizations: { name: string; slug: string; logo_url: string | null; verified_at: string | null };
     vehicle_images?: VehicleImageRecord[] | null;
     vehicle_features?: { feature: string }[] | null;
@@ -116,6 +130,7 @@ export const getActiveFeaturedVehicles = unstable_cache(
       instantBook: v.instant_book,
       city: v.branches.city,
       state: v.branches.state,
+      suburb: v.branches.suburb ?? null,
       imageUrl: resolveVehicleImage(supabaseUrl, v.vehicle_images ?? [], v.category),
       imageCount: v.vehicle_images?.length || 1,
       vendorName: v.organizations.name,

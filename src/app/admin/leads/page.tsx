@@ -2,6 +2,10 @@ import { requireAdmin } from "@/lib/security/auth";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { AdminLeadsTable } from "./leads-table";
 import { WhatsAppLeadsTable } from "./whatsapp-leads-table";
+import {
+  getEligibleVendorsForSharing,
+  getAllLeadSharingHistory,
+} from "@/lib/leads/lead-sharing";
 
 export const metadata = {
   title: "Leads Overview",
@@ -11,13 +15,18 @@ export default async function AdminLeadsPage() {
   await requireAdmin();
   const supabase = createAdminClient();
 
-  // Fetch form/enquiry leads (full 200 records) and WhatsApp leads concurrently in parallel
-  const [{ data: leads, count: totalLeads, error }, { data: waLeads, count: totalWaLeads, error: waError }] = await Promise.all([
+  // Fetch form/enquiry leads, WhatsApp leads, eligible vendors, and recent share history in parallel
+  const [
+    { data: leads, count: totalLeads, error },
+    { data: waLeads, count: totalWaLeads, error: waError },
+    eligibleVendors,
+    initialSharesByLeadId,
+  ] = await Promise.all([
     supabase
       .from("leads")
       .select(
         `
-        id, customer_name, customer_email, customer_phone, message, status, created_at,
+        id, vendor_id, customer_name, customer_email, customer_phone, pickup_city, start_date, end_date, message, status, created_at,
         organizations(id, name),
         vehicles(id, title)
       `,
@@ -27,9 +36,14 @@ export default async function AdminLeadsPage() {
       .limit(200),
     supabase
       .from("whatsapp_leads")
-      .select("id, sender_phone, sender_name, message_body, message_type, reply_variant, notified_status, created_at", { count: "exact" })
+      .select(
+        "id, sender_phone, sender_name, message_body, message_type, reply_variant, notified_status, created_at",
+        { count: "exact" },
+      )
       .order("created_at", { ascending: false })
       .limit(100),
+    getEligibleVendorsForSharing(),
+    getAllLeadSharingHistory(500),
   ]);
 
   if (error) {
@@ -37,15 +51,19 @@ export default async function AdminLeadsPage() {
   }
 
   if (waError) {
-    // Non-fatal: log but don't crash the page
     console.error("Failed to fetch WhatsApp leads:", waError.message);
   }
 
   const tableData = (leads ?? []).map((lead) => ({
     id: lead.id,
+    vendor_id: lead.vendor_id ?? null,
     customer_name: lead.customer_name ?? "Anonymous",
     customer_email: lead.customer_email ?? "",
     customer_phone: lead.customer_phone ?? "",
+    pickup_city: lead.pickup_city ?? "",
+    start_date: lead.start_date ?? null,
+    end_date: lead.end_date ?? null,
+    message: lead.message ?? null,
     lead_type: "enquiry",
     status: lead.status ?? "new",
     vendor_name: (lead.organizations as unknown as { name: string })?.name ?? "Unknown",
@@ -77,11 +95,15 @@ export default async function AdminLeadsPage() {
           </span>
         </div>
         <p className="mt-2 text-muted-foreground">
-          Review lead delivery health without exposing more customer PII than necessary.
+          Review lead delivery health, share enquiries with additional eligible vendors, and audit sharing history.
         </p>
       </section>
 
-      <AdminLeadsTable data={tableData} />
+      <AdminLeadsTable
+        data={tableData}
+        eligibleVendors={eligibleVendors}
+        initialSharesByLeadId={initialSharesByLeadId}
+      />
 
       {/* WhatsApp Leads Section */}
       <section className="rounded-xl border border-border bg-card p-6 shadow-sm">

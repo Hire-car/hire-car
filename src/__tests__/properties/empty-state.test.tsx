@@ -10,11 +10,31 @@
  * **Validates: Requirements 12.3**
  */
 
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, afterEach, vi } from "vitest";
 import * as fc from "fast-check";
-import { render } from "@testing-library/react";
+import { render, cleanup } from "@testing-library/react";
 import { PBT_CONFIG } from "./setup";
 import { EmptyState } from "@/components/empty-state";
+
+vi.mock("next/link", () => ({
+  default: ({
+    href,
+    children,
+    ...rest
+  }: {
+    href: string;
+    children: React.ReactNode;
+    [key: string]: unknown;
+  }) => (
+    <a href={href} {...rest}>
+      {children}
+    </a>
+  ),
+}));
+
+afterEach(() => {
+  cleanup();
+});
 
 // ─── Arbitraries ─────────────────────────────────────────────────────────────
 
@@ -74,7 +94,7 @@ describe("Property 8: Empty State Display for Zero-Item Collections", () => {
   it("rendered EmptyState with link CTA SHALL contain an icon, message, and CTA element for any valid props", () => {
     fc.assert(
       fc.property(emptyStatePropsWithHrefArb, (props) => {
-        const { container } = render(
+        const { container, unmount } = render(
           <EmptyState
             title={props.title}
             description={props.description}
@@ -83,25 +103,29 @@ describe("Property 8: Empty State Display for Zero-Item Collections", () => {
           />
         );
 
-        // SHALL contain an icon element (svg within the icon container)
-        const iconContainer = container.querySelector(
-          "div.flex.h-16.w-16"
-        );
-        expect(iconContainer).not.toBeNull();
-        const svgIcon = iconContainer?.querySelector("svg");
-        expect(svgIcon).not.toBeNull();
+        try {
+          // SHALL contain an icon element (svg within the icon container)
+          const iconContainer = container.querySelector(
+            "div.flex.h-16.w-16"
+          );
+          expect(iconContainer).not.toBeNull();
+          const svgIcon = iconContainer?.querySelector("svg");
+          expect(svgIcon).not.toBeNull();
 
-        // SHALL contain a descriptive message (the description paragraph)
-        const message = container.querySelector("p");
-        expect(message).not.toBeNull();
-        expect(message!.textContent).toBe(props.description);
+          // SHALL contain a descriptive message (the description paragraph)
+          const message = container.querySelector("p");
+          expect(message).not.toBeNull();
+          expect(message!.textContent).toBe(props.description);
 
-        // SHALL contain a CTA element (link with button inside)
-        const ctaLink = container.querySelector("a");
-        expect(ctaLink).not.toBeNull();
-        const ctaButton = ctaLink?.querySelector("button");
-        expect(ctaButton).not.toBeNull();
-        expect(ctaButton!.textContent).toBe(props.actionLabel);
+          // SHALL contain a CTA element (link with button inside)
+          const ctaLink = container.querySelector("a");
+          expect(ctaLink).not.toBeNull();
+          const ctaButton = ctaLink?.querySelector("button");
+          expect(ctaButton).not.toBeNull();
+          expect(ctaButton!.textContent).toBe(props.actionLabel);
+        } finally {
+          unmount();
+        }
       }),
       PBT_CONFIG
     );
@@ -112,7 +136,7 @@ describe("Property 8: Empty State Display for Zero-Item Collections", () => {
 
     fc.assert(
       fc.property(emptyStatePropsWithActionArb, (props) => {
-        const { container } = render(
+        const { container, unmount } = render(
           <EmptyState
             title={props.title}
             description={props.description}
@@ -121,23 +145,27 @@ describe("Property 8: Empty State Display for Zero-Item Collections", () => {
           />
         );
 
-        // SHALL contain an icon element (svg within the icon container)
-        const iconContainer = container.querySelector(
-          "div.flex.h-16.w-16"
-        );
-        expect(iconContainer).not.toBeNull();
-        const svgIcon = iconContainer?.querySelector("svg");
-        expect(svgIcon).not.toBeNull();
+        try {
+          // SHALL contain an icon element (svg within the icon container)
+          const iconContainer = container.querySelector(
+            "div.flex.h-16.w-16"
+          );
+          expect(iconContainer).not.toBeNull();
+          const svgIcon = iconContainer?.querySelector("svg");
+          expect(svgIcon).not.toBeNull();
 
-        // SHALL contain a descriptive message (the description paragraph)
-        const message = container.querySelector("p");
-        expect(message).not.toBeNull();
-        expect(message!.textContent).toBe(props.description);
+          // SHALL contain a descriptive message (the description paragraph)
+          const message = container.querySelector("p");
+          expect(message).not.toBeNull();
+          expect(message!.textContent).toBe(props.description);
 
-        // SHALL contain a CTA element (button)
-        const ctaButton = container.querySelector("button");
-        expect(ctaButton).not.toBeNull();
-        expect(ctaButton!.textContent).toBe(props.actionLabel);
+          // SHALL contain a CTA element (button)
+          const ctaButton = container.querySelector("button");
+          expect(ctaButton).not.toBeNull();
+          expect(ctaButton!.textContent).toBe(props.actionLabel);
+        } finally {
+          unmount();
+        }
       }),
       PBT_CONFIG
     );
@@ -146,7 +174,7 @@ describe("Property 8: Empty State Display for Zero-Item Collections", () => {
   it("rendered EmptyState SHALL always display a heading with the title text", () => {
     fc.assert(
       fc.property(emptyStatePropsWithHrefArb, (props) => {
-        const { container } = render(
+        const { container, unmount } = render(
           <EmptyState
             title={props.title}
             description={props.description}
@@ -155,10 +183,14 @@ describe("Property 8: Empty State Display for Zero-Item Collections", () => {
           />
         );
 
-        // SHALL contain a heading element with the title
-        const heading = container.querySelector("h3");
-        expect(heading).not.toBeNull();
-        expect(heading!.textContent).toBe(props.title);
+        try {
+          // SHALL contain a heading element with the title
+          const heading = container.querySelector("h3");
+          expect(heading).not.toBeNull();
+          expect(heading!.textContent).toBe(props.title);
+        } finally {
+          unmount();
+        }
       }),
       PBT_CONFIG
     );

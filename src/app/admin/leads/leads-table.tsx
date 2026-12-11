@@ -3,36 +3,48 @@
 import { useState, useMemo } from "react";
 import { DataTable, type DataTableColumn } from "@/components/data-table";
 import { Badge } from "@/components/ui/badge";
-import { Search } from "lucide-react";
+import { Search, Share2, History } from "lucide-react";
 import { formatAustralianDate, formatAustralianTime } from "@/lib/date-utils";
+import { ShareLeadDialog, type AdminLeadSummary } from "./share-lead-dialog";
+import { LeadSharingHistoryDialog } from "./lead-sharing-history-dialog";
+import type {
+  EligibleVendorOption,
+  LeadShareHistoryRecord,
+} from "@/lib/leads/lead-sharing";
 
-interface LeadRow {
-  id: string;
-  customer_name: string;
-  customer_email: string;
-  customer_phone: string;
+interface LeadRow extends AdminLeadSummary {
   lead_type: string;
-  status: string;
-  vendor_name: string;
-  vehicle_title: string;
-  created_at: string;
 }
 
 interface AdminLeadsTableProps {
   data: LeadRow[];
+  eligibleVendors?: EligibleVendorOption[];
+  initialSharesByLeadId?: Record<string, LeadShareHistoryRecord[]>;
 }
 
 const statusBadgeVariant = (status: string) => {
   switch (status) {
-    case "delivered": return "success" as const;
-    case "new": return "info" as const;
-    case "failed": return "destructive" as const;
-    default: return "outline" as const;
+    case "delivered":
+      return "success" as const;
+    case "new":
+      return "info" as const;
+    case "failed":
+      return "destructive" as const;
+    default:
+      return "outline" as const;
   }
 };
 
-export function AdminLeadsTable({ data }: AdminLeadsTableProps) {
+export function AdminLeadsTable({
+  data,
+  eligibleVendors = [],
+  initialSharesByLeadId = {},
+}: AdminLeadsTableProps) {
   const [search, setSearch] = useState("");
+  const [sharesByLeadId, setSharesByLeadId] =
+    useState<Record<string, LeadShareHistoryRecord[]>>(initialSharesByLeadId);
+  const [shareTarget, setShareTarget] = useState<LeadRow | null>(null);
+  const [historyTarget, setHistoryTarget] = useState<LeadRow | null>(null);
 
   const filteredData = useMemo(() => {
     if (!search.trim()) return data;
@@ -44,16 +56,28 @@ export function AdminLeadsTable({ data }: AdminLeadsTableProps) {
         l.customer_phone.toLowerCase().includes(q) ||
         l.vendor_name.toLowerCase().includes(q) ||
         l.vehicle_title.toLowerCase().includes(q) ||
-        l.lead_type.toLowerCase().includes(q)
+        l.lead_type.toLowerCase().includes(q),
     );
   }, [data, search]);
+
+  const handleLeadShared = (
+    leadId: string,
+    updatedHistory: LeadShareHistoryRecord[],
+  ) => {
+    setSharesByLeadId((prev) => ({
+      ...prev,
+      [leadId]: updatedHistory,
+    }));
+  };
 
   const columns: DataTableColumn<Record<string, unknown>>[] = [
     {
       key: "customer_name",
       label: "Customer",
       sortable: true,
-      render: (val) => <span className="font-medium text-foreground">{val as string}</span>,
+      render: (val) => (
+        <span className="font-medium text-foreground">{val as string}</span>
+      ),
     },
     {
       key: "customer_email",
@@ -90,13 +114,36 @@ export function AdminLeadsTable({ data }: AdminLeadsTableProps) {
       label: "Type",
       sortable: true,
       render: (val) => (
-        <Badge variant="outline" className="capitalize">{val as string}</Badge>
+        <Badge variant="outline" className="capitalize">
+          {val as string}
+        </Badge>
       ),
     },
     {
       key: "vendor_name",
       label: "Vendor",
       sortable: true,
+      render: (val, row) => {
+        const leadId = row.id as string;
+        const shareCount = (sharesByLeadId[leadId] ?? []).filter(
+          (s) => s.status !== "revoked",
+        ).length;
+        return (
+          <div className="flex flex-col gap-1">
+            <span>{val as string}</span>
+            {shareCount > 0 && (
+              <button
+                type="button"
+                onClick={() => setHistoryTarget(row as unknown as LeadRow)}
+                className="w-fit inline-flex items-center gap-1 rounded-full bg-indigo-50 border border-indigo-200 px-2 py-0.5 text-[11px] font-semibold text-indigo-700 hover:bg-indigo-100 transition-colors"
+              >
+                <History className="h-3 w-3" />
+                Shared ({shareCount})
+              </button>
+            )}
+          </div>
+        );
+      },
     },
     {
       key: "vehicle_title",
@@ -108,9 +155,7 @@ export function AdminLeadsTable({ data }: AdminLeadsTableProps) {
       label: "Status",
       sortable: true,
       render: (val) => (
-        <Badge variant={statusBadgeVariant(val as string)}>
-          {val as string}
-        </Badge>
+        <Badge variant={statusBadgeVariant(val as string)}>{val as string}</Badge>
       ),
     },
     {
@@ -132,6 +177,35 @@ export function AdminLeadsTable({ data }: AdminLeadsTableProps) {
           {formatAustralianTime(row.created_at as string)}
         </span>
       ),
+    },
+    {
+      key: "actions",
+      label: "Actions",
+      sortable: false,
+      render: (_val, row) => {
+        const leadRow = row as unknown as LeadRow;
+        return (
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => setShareTarget(leadRow)}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-[#ea580c] hover:bg-[#d94e07] px-2.5 py-1.5 text-xs font-semibold text-white shadow-xs transition-colors whitespace-nowrap"
+            >
+              <Share2 className="h-3.5 w-3.5" />
+              Share Lead
+            </button>
+            <button
+              type="button"
+              onClick={() => setHistoryTarget(leadRow)}
+              className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 px-2.5 py-1.5 text-xs font-semibold text-slate-700 transition-colors whitespace-nowrap"
+              title="View lead sharing history"
+            >
+              <History className="h-3.5 w-3.5" />
+              History
+            </button>
+          </div>
+        );
+      },
     },
   ];
 
@@ -161,6 +235,29 @@ export function AdminLeadsTable({ data }: AdminLeadsTableProps) {
           pageSizeOptions={[10, 20, 50]}
         />
       )}
+
+      {/* Share Lead Dialog */}
+      <ShareLeadDialog
+        lead={shareTarget}
+        open={Boolean(shareTarget)}
+        onOpenChange={(open) => {
+          if (!open) setShareTarget(null);
+        }}
+        eligibleVendors={eligibleVendors}
+        existingShares={shareTarget ? sharesByLeadId[shareTarget.id] ?? [] : []}
+        onShared={handleLeadShared}
+      />
+
+      {/* Lead Sharing History Dialog */}
+      <LeadSharingHistoryDialog
+        lead={historyTarget}
+        open={Boolean(historyTarget)}
+        onOpenChange={(open) => {
+          if (!open) setHistoryTarget(null);
+        }}
+        initialHistory={historyTarget ? sharesByLeadId[historyTarget.id] ?? [] : []}
+        onOpenShareModal={(lead) => setShareTarget(lead as LeadRow)}
+      />
     </div>
   );
 }

@@ -12,24 +12,101 @@ import { branchSchema, transferBranchSchema } from "@/lib/validation/schemas";
 import { invalidatePseo } from "@/lib/seo/invalidate";
 import { sendBranchTransferInitiatedEmail, sendBranchTransferReceivedEmail } from "@/lib/email/ses";
 import { processSearchIndexJobs } from "@/lib/search/typesense";
+import { dedupeServiceSuburbs, resolveSuburbEntry } from "@/lib/locations/australia";
+
+async function syncBranchServiceAreas(
+  supabase: ReturnType<typeof createAdminClient>,
+  branchId: string,
+  state: string,
+  serviceSuburbs: string[],
+) {
+  const uniqueSuburbs = dedupeServiceSuburbs(serviceSuburbs);
+
+  // Replace relational service-area records cleanly for this branch
+  const { error: deleteErr } = await supabase
+    .from("branch_service_areas")
+    .delete()
+    .eq("branch_id", branchId);
+
+  if (deleteErr) {
+    // Non-fatal if migration not yet applied in older local env; branches.service_suburbs remains synced
+    console.warn("[Branches] Failed to clear branch_service_areas:", deleteErr.message);
+    return;
+  }
+
+  if (uniqueSuburbs.length === 0) return;
+
+  const rows = uniqueSuburbs.map((suburb) => {
+    const known = resolveSuburbEntry(suburb, state);
+    return {
+      branch_id: branchId,
+      suburb,
+      state,
+      postcode: known?.postcode ?? null,
+    };
+  });
+
+  const { error: insertErr } = await supabase.from("branch_service_areas").insert(rows);
+  if (insertErr) {
+    console.warn("[Branches] Failed to insert branch_service_areas:", insertErr.message);
+  }
+}
+
+async function reindexBranchVehicles(
+  supabase: ReturnType<typeof createAdminClient>,
+  branchId: string,
+) {
+  const { data: branchVehicles } = await supabase
+    .from("vehicles")
+    .select("id")
+    .eq("branch_id", branchId)
+    .eq("status", "approved");
+
+  if (!branchVehicles || branchVehicles.length === 0) return;
+
+  const jobs = branchVehicles.map((v) => ({
+    vehicle_id: v.id,
+    operation: "upsert",
+    status: "pending",
+  }));
+
+  await supabase.from("search_index_jobs").insert(jobs);
+  await processSearchIndexJobs(Math.max(10, jobs.length));
+}
 
 export async function createBranch(prevState: any, formData: FormData) {
   const user = await requireUser();
+  const rawServiceSuburbs = formData.getAll("serviceSuburbs").length > 1
+    ? formData.getAll("serviceSuburbs").map(String)
+    : formData.get("serviceSuburbs");
+
   const payloadResult = branchSchema.safeParse({
     organizationId: formData.get("organizationId"),
     name: formData.get("name"),
     city: formData.get("city"),
     state: formData.get("state"),
+    suburb: formData.get("suburb"),
+    postcode: formData.get("postcode"),
     address: formData.get("address"),
     phone: formData.get("phone") || "",
     whatsapp: formData.get("whatsapp") || "",
+    latitude: formData.get("latitude") || null,
+    longitude: formData.get("longitude") || null,
+    serviceSuburbs: rawServiceSuburbs ?? [],
   });
 
   if (!payloadResult.success) {
-    return { error: "Invalid form data. Please check your inputs." };
+    const firstIssue = payloadResult.error.issues[0]?.message;
+    return { error: firstIssue || "Invalid form data. Please check your inputs." };
   }
   
   const payload = payloadResult.data;
+  const effectiveServiceSuburbs = dedupeServiceSuburbs(
+    payload.serviceSuburbs.length > 0 ? payload.serviceSuburbs : [payload.suburb],
+  );
+  const resolvedCoords = resolveSuburbEntry(payload.suburb, payload.state);
+  const latitude = payload.latitude ?? resolvedCoords?.lat ?? null;
+  const longitude = payload.longitude ?? resolvedCoords?.lng ?? null;
 
   try {
     await ensureUserCanManageOrganization(user.id, payload.organizationId);
@@ -52,20 +129,45 @@ export async function createBranch(prevState: any, formData: FormData) {
       }
     }
 
-    const { error } = await supabase.from("branches").insert({
-      organization_id: payload.organizationId,
-      name: payload.name,
-      slug: uniqueSlug(`${payload.name} ${payload.city}`),
-      city: payload.city,
-      state: payload.state,
-      address: payload.address,
-      phone: payload.phone || null,
-      whatsapp: payload.whatsapp || null,
-      status: "approved",
-    });
+    const { data: createdBranch, error } = await supabase
+      .from("branches")
+      .insert({
+        organization_id: payload.organizationId,
+        name: payload.name,
+        slug: uniqueSlug(`${payload.name} ${payload.suburb || payload.city}`),
+        city: payload.city,
+        state: payload.state,
+        suburb: payload.suburb,
+        postcode: payload.postcode,
+        latitude,
+        longitude,
+        service_suburbs: effectiveServiceSuburbs,
+        address: payload.address,
+        phone: payload.phone || null,
+        whatsapp: payload.whatsapp || null,
+        status: "approved",
+      })
+      .select("id")
+      .single();
 
     if (error) {
+      if (
+        error.code === "42703" ||
+        error.code === "PGRST204" ||
+        error.message.includes("suburb") ||
+        error.message.includes("postcode") ||
+        error.message.includes("service_suburbs")
+      ) {
+        return {
+          error:
+            "Saving branch suburb, postcode, and service areas requires database columns (branches.suburb, branches.postcode, branches.service_suburbs, and public.branch_service_areas) that are not yet present in the current database schema.",
+        };
+      }
       return { error: error.message };
+    }
+
+    if (createdBranch?.id) {
+      await syncBranchServiceAreas(supabase, createdBranch.id, payload.state, effectiveServiceSuburbs);
     }
 
     await supabase.from("audit_logs").insert({
@@ -73,12 +175,19 @@ export async function createBranch(prevState: any, formData: FormData) {
       action: "branch_created",
       resource_type: "organization",
       resource_id: payload.organizationId,
-      metadata: { name: payload.name, city: payload.city },
+      metadata: {
+        name: payload.name,
+        city: payload.city,
+        suburb: payload.suburb,
+        postcode: payload.postcode,
+        service_suburbs_count: effectiveServiceSuburbs.length,
+      },
     });
 
     revalidateTag(`vendor-context-${user.id}`);
     revalidateTag(`vendor-metrics-${payload.organizationId}`);
     revalidatePath("/vendor/branches");
+    revalidatePath("/search");
     await invalidatePseo({ city: payload.city });
     
     return { error: null, success: true };
@@ -96,22 +205,37 @@ export async function updateBranch(prevState: any, formData: FormData) {
   const user = await requireUser();
   const branchId = formData.get("id") as string;
   const organizationId = formData.get("organizationId") as string;
+  const rawServiceSuburbs = formData.getAll("serviceSuburbs").length > 1
+    ? formData.getAll("serviceSuburbs").map(String)
+    : formData.get("serviceSuburbs");
   
   const payloadResult = branchSchema.safeParse({
     organizationId,
     name: formData.get("name"),
     city: formData.get("city"),
     state: formData.get("state"),
+    suburb: formData.get("suburb"),
+    postcode: formData.get("postcode"),
     address: formData.get("address"),
     phone: formData.get("phone") || "",
     whatsapp: formData.get("whatsapp") || "",
+    latitude: formData.get("latitude") || null,
+    longitude: formData.get("longitude") || null,
+    serviceSuburbs: rawServiceSuburbs ?? [],
   });
 
   if (!payloadResult.success) {
-    return { error: "Invalid form data. Please check your inputs." };
+    const firstIssue = payloadResult.error.issues[0]?.message;
+    return { error: firstIssue || "Invalid form data. Please check your inputs." };
   }
   
   const payload = payloadResult.data;
+  const effectiveServiceSuburbs = dedupeServiceSuburbs(
+    payload.serviceSuburbs.length > 0 ? payload.serviceSuburbs : [payload.suburb],
+  );
+  const resolvedCoords = resolveSuburbEntry(payload.suburb, payload.state);
+  const latitude = payload.latitude ?? resolvedCoords?.lat ?? null;
+  const longitude = payload.longitude ?? resolvedCoords?.lng ?? null;
 
   try {
     await ensureUserCanManageOrganization(user.id, organizationId);
@@ -123,6 +247,11 @@ export async function updateBranch(prevState: any, formData: FormData) {
         name: payload.name,
         city: payload.city,
         state: payload.state,
+        suburb: payload.suburb,
+        postcode: payload.postcode,
+        latitude,
+        longitude,
+        service_suburbs: effectiveServiceSuburbs,
         address: payload.address,
         phone: payload.phone || null,
         whatsapp: payload.whatsapp || null,
@@ -132,20 +261,43 @@ export async function updateBranch(prevState: any, formData: FormData) {
       .eq("organization_id", organizationId);
 
     if (error) {
+      if (
+        error.code === "42703" ||
+        error.code === "PGRST204" ||
+        error.message.includes("suburb") ||
+        error.message.includes("postcode") ||
+        error.message.includes("service_suburbs")
+      ) {
+        return {
+          error:
+            "Saving branch suburb, postcode, and service areas requires database columns (branches.suburb, branches.postcode, branches.service_suburbs, and public.branch_service_areas) that are not yet present in the current database schema.",
+        };
+      }
       return { error: error.message };
     }
+
+    await syncBranchServiceAreas(supabase, branchId, payload.state, effectiveServiceSuburbs);
+    await reindexBranchVehicles(supabase, branchId);
 
     await supabase.from("audit_logs").insert({
       actor_user_id: user.id,
       action: "branch_updated",
       resource_type: "organization",
       resource_id: organizationId,
-      metadata: { branch_id: branchId, name: payload.name, city: payload.city },
+      metadata: {
+        branch_id: branchId,
+        name: payload.name,
+        city: payload.city,
+        suburb: payload.suburb,
+        postcode: payload.postcode,
+        service_suburbs_count: effectiveServiceSuburbs.length,
+      },
     });
 
     revalidateTag(`vendor-context-${user.id}`);
     revalidateTag(`vendor-metrics-${organizationId}`);
     revalidatePath("/vendor/branches");
+    revalidatePath("/search");
     await invalidatePseo({ city: payload.city });
     
     return { error: null, success: true };

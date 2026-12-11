@@ -127,12 +127,16 @@ describe("Property 1: UI Primitive Rendering Resilience", () => {
   it("Button renders without error for any valid prop combination", () => {
     fc.assert(
       fc.property(buttonPropsArb, (props) => {
-        const { container } = render(
+        const { container, unmount } = render(
           <Button variant={props.variant} size={props.size} disabled={props.disabled}>
             Button
           </Button>
         );
-        expect(container.children.length).toBeGreaterThanOrEqual(1);
+        try {
+          expect(container.children.length).toBeGreaterThanOrEqual(1);
+        } finally {
+          unmount();
+        }
       }),
       PBT_CONFIG
     );
@@ -141,12 +145,16 @@ describe("Property 1: UI Primitive Rendering Resilience", () => {
   it("Card renders without error for any valid prop combination", () => {
     fc.assert(
       fc.property(cardPropsArb, (props) => {
-        const { container } = render(
+        const { container, unmount } = render(
           <Card variant={props.variant} size={props.size}>
             <div>Card content</div>
           </Card>
         );
-        expect(container.children.length).toBeGreaterThanOrEqual(1);
+        try {
+          expect(container.children.length).toBeGreaterThanOrEqual(1);
+        } finally {
+          unmount();
+        }
       }),
       PBT_CONFIG
     );
@@ -155,10 +163,14 @@ describe("Property 1: UI Primitive Rendering Resilience", () => {
   it("Badge renders without error for any valid prop combination", () => {
     fc.assert(
       fc.property(badgePropsArb, (props) => {
-        const { container } = render(
+        const { container, unmount } = render(
           <Badge variant={props.variant}>Badge</Badge>
         );
-        expect(container.children.length).toBeGreaterThanOrEqual(1);
+        try {
+          expect(container.children.length).toBeGreaterThanOrEqual(1);
+        } finally {
+          unmount();
+        }
       }),
       PBT_CONFIG
     );
@@ -167,14 +179,18 @@ describe("Property 1: UI Primitive Rendering Resilience", () => {
   it("Input renders without error for any valid prop combination", () => {
     fc.assert(
       fc.property(inputPropsArb, (props) => {
-        const { container } = render(
+        const { container, unmount } = render(
           <Input
             type={props.type}
             disabled={props.disabled}
             placeholder={props.placeholder}
           />
         );
-        expect(container.children.length).toBeGreaterThanOrEqual(1);
+        try {
+          expect(container.children.length).toBeGreaterThanOrEqual(1);
+        } finally {
+          unmount();
+        }
       }),
       PBT_CONFIG
     );
@@ -183,7 +199,7 @@ describe("Property 1: UI Primitive Rendering Resilience", () => {
   it("Section renders without error for any valid prop combination", () => {
     fc.assert(
       fc.property(sectionPropsArb, (props) => {
-        const { container } = render(
+        const { container, unmount } = render(
           <Section
             variant={props.variant}
             size={props.size}
@@ -192,7 +208,11 @@ describe("Property 1: UI Primitive Rendering Resilience", () => {
             <div>Section content</div>
           </Section>
         );
-        expect(container.children.length).toBeGreaterThanOrEqual(1);
+        try {
+          expect(container.children.length).toBeGreaterThanOrEqual(1);
+        } finally {
+          unmount();
+        }
       }),
       PBT_CONFIG
     );
@@ -201,10 +221,14 @@ describe("Property 1: UI Primitive Rendering Resilience", () => {
   it("Skeleton renders without error for any valid prop combination", () => {
     fc.assert(
       fc.property(skeletonPropsArb, (props) => {
-        const { container } = render(
+        const { container, unmount } = render(
           <Skeleton variant={props.variant} />
         );
-        expect(container.children.length).toBeGreaterThanOrEqual(1);
+        try {
+          expect(container.children.length).toBeGreaterThanOrEqual(1);
+        } finally {
+          unmount();
+        }
       }),
       PBT_CONFIG
     );

@@ -6,6 +6,7 @@ import {
   updateTag as nextUpdateTag,
 } from "next/cache";
 import { createAdminClient } from "@/lib/supabase/admin";
+import { getAdminSharedLeadsForOrganizations } from "@/lib/leads/lead-sharing";
 
 export type VendorContext = {
   setupError?: string;
@@ -20,10 +21,15 @@ export type VendorContext = {
       name: string;
       city: string;
       state: string;
+      suburb: string | null;
+      postcode: string | null;
       address: string;
       status: string;
       phone: string | null;
       whatsapp: string | null;
+      latitude: number | null;
+      longitude: number | null;
+      serviceSuburbs: string[];
     }>;
   }>;
 };
@@ -172,16 +178,41 @@ export function invalidateVendorMetrics(organizationId: string, userId?: string)
 export async function fetchVendorContextFromDb(userId: string): Promise<VendorContext> {
   const supabase = createAdminClient();
 
-  const { data, error } = await supabase
-    .from("organization_members")
-    .select(`
+  const fullSelect = `
+      role,
+      organizations (
+        id, name, slug, status, abn,
+        branches (id, name, city, state, suburb, postcode, address, status, phone, whatsapp, latitude, longitude, service_suburbs)
+      )
+    `;
+  const legacySelect = `
       role,
       organizations (
         id, name, slug, status, abn,
         branches (id, name, city, state, address, status, phone, whatsapp)
       )
-    `)
+    `;
+
+  let { data, error } = await supabase
+    .from("organization_members")
+    .select(fullSelect)
     .eq("user_id", userId);
+
+  if (
+    error &&
+    (error.code === "42703" ||
+      error.code === "PGRST204" ||
+      error.message.includes("suburb") ||
+      error.message.includes("postcode") ||
+      error.message.includes("service_suburbs"))
+  ) {
+    const legacyRes = await supabase
+      .from("organization_members")
+      .select(legacySelect)
+      .eq("user_id", userId);
+    data = legacyRes.data as typeof data;
+    error = legacyRes.error;
+  }
 
   if (error) {
     return {
@@ -211,15 +242,22 @@ export async function fetchVendorContextFromDb(userId: string): Promise<VendorCo
         abn: org.abn,
         // Ensure branches is an array
         branches: Array.isArray(org.branches)
-          ? (org.branches as Array<Record<string, string | null>>).map((b) => ({
+          ? (org.branches as Array<Record<string, unknown>>).map((b) => ({
               id: String(b.id),
               name: String(b.name),
               city: String(b.city),
               state: String(b.state),
+              suburb: b.suburb ? String(b.suburb) : null,
+              postcode: b.postcode ? String(b.postcode) : null,
               address: String(b.address),
               status: String(b.status),
               phone: b.phone ? String(b.phone) : null,
               whatsapp: b.whatsapp ? String(b.whatsapp) : null,
+              latitude: typeof b.latitude === "number" ? b.latitude : null,
+              longitude: typeof b.longitude === "number" ? b.longitude : null,
+              serviceSuburbs: Array.isArray(b.service_suburbs)
+                ? (b.service_suburbs as unknown[]).map(String)
+                : [],
             }))
           : [],
       };
@@ -270,6 +308,8 @@ export type LeadWithVehicle = {
   status: "new" | "contacted" | "converted" | "lost";
   createdAt: string;
   assignedViaLocation?: boolean;
+  sharedByAdmin?: boolean;
+  sharedAt?: string | null;
   phoneVerified?: boolean;
   snapshotPricePerDayAud?: number | null;
   snapshotOfferPriceAud?: number | null;
@@ -286,27 +326,38 @@ export async function getOrganizationLeads(
   userId: string,
   options: {
     status?: "new" | "contacted" | "converted" | "lost";
+    source?: "all" | "shared" | "direct";
     limit?: number;
     offset?: number;
   } = {},
-): Promise<{ leads: LeadWithVehicle[]; total: number }> {
+): Promise<{ leads: LeadWithVehicle[]; total: number; sharedCount: number }> {
   await ensureUserCanManageOrganization(userId, organizationId);
 
   const supabase = createAdminClient();
-  const { status, limit = 50, offset = 0 } = options;
+  const { status, source = "all", limit = 50, offset = 0 } = options;
 
-  // Retrieve any leads assigned to this organization via location matching
-  const { data: assignments } = await supabase
-    .from("lead_vendor_assignments")
-    .select("lead_id, status")
-    .eq("organization_id", organizationId);
+  // Retrieve leads assigned via location matching AND leads explicitly shared by admin
+  const [assignmentsRes, shareMap] = await Promise.all([
+    supabase
+      .from("lead_vendor_assignments")
+      .select("lead_id, status")
+      .eq("organization_id", organizationId),
+    getAdminSharedLeadsForOrganizations([organizationId]),
+  ]);
+
+  const assignments = assignmentsRes.data ?? [];
 
   const assignmentStatusMap = new Map<string, string>();
-  for (const a of assignments ?? []) {
+  for (const a of assignments) {
     assignmentStatusMap.set(a.lead_id, a.status);
   }
 
-  const assignedLeadIds = assignments?.map((a) => a.lead_id) ?? [];
+  const extraLeadIds = Array.from(
+    new Set([
+      ...assignments.map((a) => a.lead_id),
+      ...Array.from(shareMap.keys()),
+    ]),
+  );
 
   let query = supabase
     .from("leads")
@@ -332,8 +383,8 @@ export async function getOrganizationLeads(
     `,
     );
 
-  if (assignedLeadIds.length > 0) {
-    query = query.or(`vendor_id.eq.${organizationId},id.in.(${assignedLeadIds.join(",")})`);
+  if (extraLeadIds.length > 0) {
+    query = query.or(`vendor_id.eq.${organizationId},id.in.(${extraLeadIds.join(",")})`);
   } else {
     query = query.eq("vendor_id", organizationId);
   }
@@ -346,57 +397,87 @@ export async function getOrganizationLeads(
     throw new Error(`Failed to fetch leads: ${error.message}`);
   }
 
-  // Map each lead to its organization-specific effective status
+  // Map each lead to its organization-specific effective status & sharing source
   const allLeads = (data ?? []).map((lead) => {
+    const shareInfo = shareMap.get(lead.id);
     const raw = assignmentStatusMap.get(lead.id);
-    const effectiveStatus = ((raw === "closed" ? "lost" : raw) || lead.status) as LeadWithVehicle["status"];
-    return { lead, effectiveStatus };
+    const shareDerived =
+      shareInfo && shareInfo.status !== "shared" && shareInfo.status !== "viewed"
+        ? shareInfo.status
+        : undefined;
+    const chosenRaw = raw || shareDerived;
+    const effectiveStatus = ((chosenRaw === "closed" ? "lost" : chosenRaw) ||
+      (shareInfo ? "new" : lead.status)) as LeadWithVehicle["status"];
+    const sharedByAdmin = Boolean(shareInfo && lead.vendor_id !== organizationId);
+    return {
+      lead,
+      effectiveStatus,
+      sharedByAdmin,
+      sharedAt: shareInfo?.sharedAt ?? null,
+    };
   });
+
+  const sharedCount = allLeads.filter((item) => item.sharedByAdmin).length;
+
+  // Filter by source if requested
+  const sourceFiltered =
+    source === "shared"
+      ? allLeads.filter((item) => item.sharedByAdmin)
+      : source === "direct"
+        ? allLeads.filter((item) => !item.sharedByAdmin)
+        : allLeads;
 
   // Filter by isolated status if requested
   const filtered = status
-    ? allLeads.filter((item) => item.effectiveStatus === status)
-    : allLeads;
+    ? sourceFiltered.filter((item) => item.effectiveStatus === status)
+    : sourceFiltered;
 
   const total = filtered.length;
   const paginated = filtered.slice(offset, offset + limit);
 
-  const leads: LeadWithVehicle[] = paginated.map(({ lead, effectiveStatus }) => {
-    const vehicle = lead.vehicles as unknown as { title: string } | null;
-    const events = (lead.lead_events as unknown as Array<{
-      id: string;
-      event_type: string;
-      created_at: string;
-      profiles: { full_name: string } | null;
-    }>) ?? [];
+  const leads: LeadWithVehicle[] = paginated.map(
+    ({ lead, effectiveStatus, sharedByAdmin, sharedAt }) => {
+      const vehicle = lead.vehicles as unknown as { title: string } | null;
+      const events =
+        (lead.lead_events as unknown as Array<{
+          id: string;
+          event_type: string;
+          created_at: string;
+          profiles: { full_name: string } | null;
+        }>) ?? [];
 
-    return {
-      id: lead.id,
-      vehicleId: lead.vehicle_id,
-      vehicleTitle: vehicle?.title ?? "General Enquiry",
-      customerName: lead.customer_name,
-      customerEmail: lead.customer_email,
-      customerPhone: lead.customer_phone,
-      pickupCity: lead.pickup_city,
-      startDate: lead.start_date,
-      endDate: lead.end_date,
-      message: lead.message,
-      status: effectiveStatus,
-      createdAt: lead.created_at,
-      assignedViaLocation: lead.vendor_id !== organizationId,
-      phoneVerified: Boolean(lead.phone_verified),
-      snapshotPricePerDayAud: lead.snapshot_price_per_day_aud ?? null,
-      snapshotOfferPriceAud: lead.snapshot_offer_price_aud ?? null,
-      events: events.map((e) => ({
-        id: e.id,
-        eventType: e.event_type,
-        createdAt: e.created_at,
-        actorName: e.profiles?.full_name ?? undefined,
-      })),
-    };
-  });
+      return {
+        id: lead.id,
+        vehicleId: lead.vehicle_id,
+        vehicleTitle: vehicle?.title ?? "General Enquiry",
+        customerName: lead.customer_name,
+        customerEmail: lead.customer_email,
+        customerPhone: lead.customer_phone,
+        pickupCity: lead.pickup_city,
+        startDate: lead.start_date,
+        endDate: lead.end_date,
+        message: lead.message,
+        status: effectiveStatus,
+        createdAt: lead.created_at,
+        assignedViaLocation: lead.vendor_id !== organizationId && !sharedByAdmin,
+        sharedByAdmin,
+        sharedAt,
+        phoneVerified: Boolean(lead.phone_verified),
+        snapshotPricePerDayAud: lead.snapshot_price_per_day_aud ?? null,
+        snapshotOfferPriceAud: lead.snapshot_offer_price_aud ?? null,
+        events: events
+          .filter((e) => e.event_type !== "shared_with_vendor")
+          .map((e) => ({
+            id: e.id,
+            eventType: e.event_type,
+            createdAt: e.created_at,
+            actorName: e.profiles?.full_name ?? undefined,
+          })),
+      };
+    },
+  );
 
-  return { leads, total };
+  return { leads, total, sharedCount };
 }
 
 export async function getLeadStats(organizationId: string, userId: string) {
@@ -404,18 +485,33 @@ export async function getLeadStats(organizationId: string, userId: string) {
 
   const supabase = createAdminClient();
 
-  // Include location assigned leads
-  const { data: assignments } = await supabase
-    .from("lead_vendor_assignments")
-    .select("lead_id, status")
-    .eq("organization_id", organizationId);
+  // Include location assigned leads and admin-shared leads
+  const [assignmentsRes, sharesRes] = await Promise.all([
+    supabase
+      .from("lead_vendor_assignments")
+      .select("lead_id, status")
+      .eq("organization_id", organizationId),
+    supabase
+      .from("lead_shares")
+      .select("lead_id, status")
+      .eq("recipient_organization_id", organizationId)
+      .neq("status", "revoked"),
+  ]);
+
+  const assignments = assignmentsRes.data ?? [];
+  const shares = sharesRes.error ? [] : sharesRes.data ?? [];
 
   const assignmentStatusMap = new Map<string, string>();
-  for (const a of assignments ?? []) {
+  for (const a of assignments) {
     assignmentStatusMap.set(a.lead_id, a.status);
   }
 
-  const assignedLeadIds = assignments?.map((a) => a.lead_id) ?? [];
+  const assignedLeadIds = Array.from(
+    new Set([
+      ...assignments.map((a) => a.lead_id),
+      ...shares.map((s) => s.lead_id),
+    ]),
+  );
 
   let query = supabase.from("leads").select("id, status");
 

@@ -370,10 +370,25 @@ export default async function VehicleDetailPage({
 
             {/* Pricing Panel */}
             {(() => {
-              const offerInfo = vehicle as unknown as { offer_price_aud?: number | null; offer_label?: string | null };
+              const offerInfo = vehicle as unknown as {
+                offer_price_aud?: number | null;
+                offer_label?: string | null;
+                weekly_rate_aud?: number | null;
+              };
               const offerPrice = offerInfo.offer_price_aud ?? null;
               const offerLabel = offerInfo.offer_label ?? null;
-              const hasDiscount = offerPrice !== null && offerPrice < vehicle.price_per_day_aud;
+              const weeklyRateAud =
+                typeof offerInfo.weekly_rate_aud === "number" &&
+                Number.isFinite(offerInfo.weekly_rate_aud) &&
+                offerInfo.weekly_rate_aud > 0
+                  ? offerInfo.weekly_rate_aud
+                  : null;
+              const hasDailyRate =
+                typeof vehicle.price_per_day_aud === "number" &&
+                Number.isFinite(vehicle.price_per_day_aud) &&
+                vehicle.price_per_day_aud > 0;
+              const hasDiscount =
+                hasDailyRate && offerPrice !== null && offerPrice > 0 && offerPrice < vehicle.price_per_day_aud;
 
               return (
                 <>
@@ -381,7 +396,9 @@ export default async function VehicleDetailPage({
                     <CardContent className="p-6">
                       <div className="text-center">
                         <p className="text-sm font-bold uppercase tracking-wider text-muted-foreground mb-1">Price per day</p>
-                        {hasDiscount ? (
+                        {!hasDailyRate ? (
+                          <p className="text-base font-semibold text-muted-foreground">Daily rate not provided</p>
+                        ) : hasDiscount ? (
                           <div>
                             <div className="flex items-center justify-center gap-2">
                               <span className="text-xl font-bold text-muted-foreground line-through">
@@ -398,8 +415,30 @@ export default async function VehicleDetailPage({
                         ) : (
                           <p className="text-4xl font-black text-foreground leading-none">${vehicle.price_per_day_aud}</p>
                         )}
-                        <p className="text-xs font-semibold text-muted-foreground mt-1 uppercase tracking-wider">AUD / day</p>
+                        {hasDailyRate && (
+                          <p className="text-xs font-semibold text-muted-foreground mt-1 uppercase tracking-wider">AUD / day</p>
+                        )}
                       </div>
+
+                      <div className="mt-4 pt-3 border-t border-border/70 flex items-center justify-center">
+                        {weeklyRateAud !== null ? (
+                          <div
+                            data-testid="detail-weekly-rate"
+                            className="inline-flex items-center gap-1.5 rounded-lg bg-[#FFF3EB] border border-orange-200/70 px-3 py-1.5 text-sm font-bold text-slate-900"
+                          >
+                            <span className="text-[#ea580c]">Weekly rate:</span>
+                            <span>${Math.round(weeklyRateAud)} AUD /week</span>
+                          </div>
+                        ) : (
+                          <span
+                            data-testid="detail-weekly-rate-missing"
+                            className="text-xs font-medium text-muted-foreground"
+                          >
+                            Weekly rate not provided
+                          </span>
+                        )}
+                      </div>
+
                       {vehicle.instant_book && (
                         <Badge variant="success" className="mx-auto mt-3 flex w-fit">
                           Instant Book Available
@@ -417,6 +456,7 @@ export default async function VehicleDetailPage({
                       userProfile={null}
                       instantBook={vehicle.instant_book}
                       pricePerDay={vehicle.price_per_day_aud}
+                      weeklyRateAud={weeklyRateAud}
                       offerPrice={offerPrice}
                       offerLabel={offerLabel}
                       defaultCity={branch?.city}

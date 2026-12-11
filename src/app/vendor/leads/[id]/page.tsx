@@ -1,9 +1,10 @@
 import { requireUser } from "@/lib/security/auth";
 import { createAdminClient } from "@/lib/supabase/admin";
+import { getAdminSharedLeadsForOrganizations } from "@/lib/leads/lead-sharing";
 import { ChatInterface } from "@/components/chat-interface";
 import { notFound } from "next/navigation";
 import Link from "next/link";
-import { ArrowLeft, User, Phone, Mail, MapPin, Calendar, CheckCircle2, MessageSquare, Sparkles, Clock } from "lucide-react";
+import { ArrowLeft, User, Phone, Mail, MapPin, Calendar, CheckCircle2, MessageSquare, Sparkles, Clock, Share2 } from "lucide-react";
 import { formatAustralianDateTime } from "@/lib/date-utils";
 
 export default async function VendorChatRoomPage({
@@ -41,21 +42,53 @@ export default async function VendorChatRoomPage({
     notFound();
   }
 
-  // Check if any of user's organizations is primary vendor or assigned via location
+  // Check if any of user's organizations is primary vendor, assigned via location, or explicitly shared by admin
   let authorizedOrgId: string | null = null;
   let assignmentStatus: string | null = null;
+  let isSharedByAdmin = false;
 
-  const { data: assignments } = await supabase
-    .from("lead_vendor_assignments")
-    .select("organization_id, status")
-    .eq("lead_id", lead.id)
-    .in("organization_id", userOrgIds);
+  const [{ data: assignments }, adminShareMap] = await Promise.all([
+    supabase
+      .from("lead_vendor_assignments")
+      .select("organization_id, status")
+      .eq("lead_id", lead.id)
+      .in("organization_id", userOrgIds),
+    getAdminSharedLeadsForOrganizations(userOrgIds, lead.id),
+  ]);
+
+  const activeShare = adminShareMap.get(lead.id);
 
   if (lead.vendor_id && userOrgIds.includes(lead.vendor_id)) {
     authorizedOrgId = lead.vendor_id;
     const primaryAssignment = assignments?.find((a) => a.organization_id === authorizedOrgId);
     if (primaryAssignment) {
       assignmentStatus = primaryAssignment.status;
+    }
+  } else if (activeShare) {
+    authorizedOrgId = activeShare.organizationId;
+    isSharedByAdmin = true;
+    const matchingAssign = assignments?.find((a) => a.organization_id === authorizedOrgId);
+    assignmentStatus =
+      matchingAssign?.status ??
+      (activeShare.status === "shared" || activeShare.status === "viewed"
+        ? "new"
+        : activeShare.status);
+
+    // Record first view status on this recipient's share/assignment record without mutating the original lead
+    if (activeShare.status === "shared") {
+      if (activeShare.shareId) {
+        await supabase
+          .from("lead_shares")
+          .update({ status: "viewed", updated_at: new Date().toISOString() })
+          .eq("id", activeShare.shareId);
+      }
+      if (matchingAssign && matchingAssign.status === "new") {
+        await supabase
+          .from("lead_vendor_assignments")
+          .update({ status: "viewed" })
+          .eq("lead_id", lead.id)
+          .eq("organization_id", authorizedOrgId);
+      }
     }
   } else if (assignments && assignments.length > 0) {
     authorizedOrgId = assignments[0].organization_id;
@@ -81,7 +114,7 @@ export default async function VendorChatRoomPage({
 
   const vehicle = lead.vehicles as unknown as { title: string; price_per_day_aud: number } | null;
   const displayStatus = (assignmentStatus === "closed" ? "lost" : assignmentStatus) || lead.status;
-  const isLocationLead = lead.vendor_id !== authorizedOrgId;
+  const isLocationLead = lead.vendor_id !== authorizedOrgId && !isSharedByAdmin;
 
   // Duration & Pricing calculation
   const startDate = new Date(lead.start_date);
@@ -119,6 +152,19 @@ export default async function VendorChatRoomPage({
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
         {/* Customer & Enquiry Details Panel */}
         <div className="lg:col-span-1 space-y-6">
+          {/* Admin-shared lead notice if applicable */}
+          {isSharedByAdmin && (
+            <div className="rounded-lg border border-indigo-200 bg-indigo-50 p-4 text-xs text-indigo-950 shadow-sm">
+              <p className="font-bold flex items-center gap-1.5 text-indigo-800">
+                <Share2 className="h-3.5 w-3.5" />
+                Shared Lead Opportunity
+              </p>
+              <p className="mt-1 leading-relaxed text-indigo-800/90">
+                This customer enquiry for <strong>{lead.pickup_city}</strong> was shared with your organisation by the Hire Car Marketplace team. You can contact the customer directly using the details below.
+              </p>
+            </div>
+          )}
+
           {/* Location lead notice if applicable */}
           {isLocationLead && (
             <div className="rounded-lg border border-purple-200 bg-purple-50 p-4 text-xs text-purple-900 shadow-sm">

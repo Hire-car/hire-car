@@ -11,8 +11,8 @@ const connectSrc = isDev
   : "connect-src 'self' https://images.unsplash.com https://upload.wikimedia.org https://*.supabase.co https://api.stripe.com https://api.resend.com https://*.typesense.net https://challenges.cloudflare.com https://*.google-analytics.com https://*.analytics.google.com https://*.googletagmanager.com;";
 
 const imgSrc = isDev
-  ? "img-src 'self' data: blob: http://127.0.0.1:* http://localhost:* https://images.unsplash.com https://*.supabase.co https://upload.wikimedia.org;"
-  : "img-src 'self' data: blob: https://images.unsplash.com https://*.supabase.co https://upload.wikimedia.org;";
+  ? "img-src 'self' data: blob: http://127.0.0.1:* http://localhost:* https://images.unsplash.com https://*.supabase.co https://upload.wikimedia.org https://server.arcgisonline.com https://tile.openstreetmap.org https://*.tile.openstreetmap.org;"
+  : "img-src 'self' data: blob: https://images.unsplash.com https://*.supabase.co https://upload.wikimedia.org https://server.arcgisonline.com https://tile.openstreetmap.org https://*.tile.openstreetmap.org;";
 
 const nextConfig: NextConfig = {
   reactStrictMode: false,

@@ -160,21 +160,47 @@ export async function findEligibleVendorsForLocation(
 
   const targetMetro = resolveMetropolitanArea(normalizedCity);
 
-  // Query branches matching city
-  const branchQuery = supabase
+  // Query branches matching city, suburb, postcode, or service areas
+  // Gracefully falls back to legacy branch columns if service-area migration is not yet applied
+  let { data: branches, error } = await supabase
     .from("branches")
     .select(`
       organization_id,
       name,
       city,
       state,
+      suburb,
+      postcode,
+      service_suburbs,
       address,
       status,
       organizations!inner(id, name, status)
     `)
     .eq("status", "approved");
 
-  const { data: branches, error } = await branchQuery;
+  if (
+    error &&
+    (error.code === "42703" ||
+      error.code === "PGRST204" ||
+      error.message.includes("suburb") ||
+      error.message.includes("postcode") ||
+      error.message.includes("service_suburbs"))
+  ) {
+    const legacyRes = await supabase
+      .from("branches")
+      .select(`
+        organization_id,
+        name,
+        city,
+        state,
+        address,
+        status,
+        organizations!inner(id, name, status)
+      `)
+      .eq("status", "approved");
+    branches = legacyRes.data as typeof branches;
+    error = legacyRes.error;
+  }
 
   if (error || !branches) {
     if (error) {
@@ -193,10 +219,20 @@ export async function findEligibleVendorsForLocation(
     if (seenOrgs.has(org.id)) continue;
 
     const branchCity = (b.city || "").toLowerCase().trim();
+    const branchSuburb = ((b as { suburb?: string | null }).suburb || "").toLowerCase().trim();
+    const branchPostcode = ((b as { postcode?: string | null }).postcode || "").trim();
+    const branchServiceSuburbs = Array.isArray((b as { service_suburbs?: unknown }).service_suburbs)
+      ? ((b as { service_suburbs?: string[] }).service_suburbs ?? []).map((s) => s.toLowerCase().trim())
+      : [];
     const branchName = (b.name || "").toLowerCase().trim();
     const branchAddress = (b.address || "").toLowerCase().trim();
 
     // Matching conditions:
+    // 0. Authoritative branch suburb, postcode, or selected service-area suburb match
+    const matchesServiceArea =
+      (branchSuburb !== "" && (branchSuburb === normalizedCity || normalizedCity.includes(branchSuburb))) ||
+      (branchPostcode !== "" && normalizedCity === branchPostcode) ||
+      branchServiceSuburbs.some((s) => s === normalizedCity || normalizedCity.includes(s));
     // 1. Target metropolitan match (e.g. Parramatta/Bondi/Mascot -> Sydney; Fremantle -> Perth; St Kilda -> Melbourne)
     const matchesMetro = Boolean(targetMetro && (branchCity === targetMetro || branchCity.includes(targetMetro)));
     // 2. Direct city match (case-insensitive substring in either direction)
@@ -206,7 +242,7 @@ export async function findEligibleVendorsForLocation(
     // 4. Branch address contains the location query (e.g. "50 Mascot Dr" matches "Mascot")
     const matchesAddress = branchAddress.includes(normalizedCity);
 
-    if (matchesMetro || matchesDirectCity || matchesBranchName || matchesAddress) {
+    if (matchesServiceArea || matchesMetro || matchesDirectCity || matchesBranchName || matchesAddress) {
       seenOrgs.add(org.id);
       matches.push({
         organizationId: org.id,
