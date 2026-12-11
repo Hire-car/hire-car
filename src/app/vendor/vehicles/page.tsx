@@ -1,5 +1,7 @@
 import Link from "next/link";
+import Image from "next/image";
 import { redirect } from "next/navigation";
+import { resolveVehicleImage } from "@/lib/image-utils";
 import { requireUser } from "@/lib/security/auth";
 import {
   getVendorContext,
@@ -208,11 +210,27 @@ async function VehiclesContent({ searchParams }: VehiclesPageProps) {
             {vehicles.map((vehicle) => {
               // eslint-disable-next-line @typescript-eslint/no-explicit-any
               const branch = (vehicle as any).branches;
+              const thumbUrl = resolveVehicleImage(
+                process.env.NEXT_PUBLIC_SUPABASE_URL ?? "",
+                // eslint-disable-next-line @typescript-eslint/no-explicit-any
+                (vehicle as any).vehicle_images,
+                vehicle.category,
+              );
               return (
                 <div key={vehicle.id} className="p-6 flex flex-col gap-5 sm:flex-row sm:items-start sm:justify-between hover:bg-slate-50 transition-colors group">
-                  <div className="flex-1 space-y-3">
-                    <div className="flex items-center gap-3">
-                      <h3 className="text-lg font-bold text-slate-900 leading-none">{vehicle.title}</h3>
+                  <div className="flex flex-1 gap-4 items-start">
+                    <div className="relative h-16 w-24 shrink-0 overflow-hidden rounded-lg border border-slate-200 bg-white flex items-center justify-center">
+                      <Image
+                        src={thumbUrl}
+                        alt={vehicle.title}
+                        fill
+                        sizes="96px"
+                        className="object-contain object-center p-1"
+                      />
+                    </div>
+                    <div className="flex-1 space-y-3 min-w-0">
+                      <div className="flex items-center gap-3 flex-wrap">
+                        <h3 className="text-sm sm:text-base font-bold text-slate-900 leading-snug">{vehicle.title}</h3>
                       <span className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-semibold uppercase tracking-wider ${
                         vehicle.status === "approved" ? "bg-emerald-100 text-emerald-700" :
                         vehicle.status === "pending" ? "bg-amber-100 text-amber-700" :
@@ -260,6 +278,7 @@ async function VehiclesContent({ searchParams }: VehiclesPageProps) {
                       <span className="inline-flex items-center gap-1 bg-slate-100 px-2 py-1 rounded-md">
                         <Fuel className="h-3.5 w-3.5" /> {vehicle.fuel}
                       </span>
+                      </div>
                     </div>
                   </div>
 

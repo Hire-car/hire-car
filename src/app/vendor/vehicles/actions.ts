@@ -641,7 +641,7 @@ export async function getOrganizationVehicles(organizationId: string, page: numb
 
   const { data: vehicles, error, count } = await supabase
     .from("vehicles")
-    .select("*, branches(name, city, state)", { count: "exact" })
+    .select("*, branches(name, city, state), vehicle_images(id, storage_path, approved, sort_order)", { count: "exact" })
     .eq("organization_id", organizationId)
     .order("created_at", { ascending: false })
     .range(start, end);

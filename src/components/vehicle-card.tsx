@@ -69,7 +69,7 @@ export function VehicleCard({
           <div>
             <Link
               href={detailHref}
-              className="font-bold tracking-tight text-slate-900 hover:text-[#ea580c] transition-colors truncate block text-base"
+              className="font-bold tracking-tight text-slate-900 hover:text-[#ea580c] transition-colors truncate block text-sm sm:text-base"
             >
               {displayTitle}
             </Link>
@@ -228,7 +228,7 @@ export function VehicleCard({
             </div>
 
             <Link href={detailHref} className="block">
-              <div className="!text-lg !font-bold !leading-snug tracking-tight text-slate-950 hover:text-[#ea580c] transition-colors line-clamp-1">
+              <div className="!text-sm sm:!text-base !font-bold !leading-snug tracking-tight text-slate-950 hover:text-[#ea580c] transition-colors line-clamp-1">
                 {displayTitle}
               </div>
             </Link>
@@ -354,7 +354,7 @@ export function VehicleCard({
 
         {/* Vehicle Title (Year + Make + Model) */}
         <Link href={detailHref} className="block">
-          <div className="!text-[15px] sm:!text-[16px] !font-bold !leading-snug tracking-tight text-slate-950 hover:text-[#ea580c] transition-colors line-clamp-1">
+          <div className="!text-sm sm:!text-base !font-bold !leading-snug tracking-tight text-slate-950 hover:text-[#ea580c] transition-colors line-clamp-1">
             {displayTitle}
           </div>
         </Link>

@@ -29,12 +29,21 @@ import type {
   LeadShareHistoryRecord,
 } from "@/lib/leads/lead-sharing";
 
+export interface AdminAssignedVendorSummary {
+  organizationId: string;
+  vendorName: string;
+  assignmentSource: string;
+  status: string;
+}
+
 export interface AdminLeadSummary {
   id: string;
   customer_name: string;
   customer_email: string;
   customer_phone: string;
+  phone_verified?: boolean;
   pickup_city: string;
+  return_location?: string | null;
   start_date: string | null;
   end_date: string | null;
   message: string | null;
@@ -42,6 +51,10 @@ export interface AdminLeadSummary {
   vendor_id: string | null;
   vendor_name: string;
   vehicle_title: string;
+  lead_source?: string | null;
+  snapshot_price_per_day_aud?: number | null;
+  snapshot_offer_price_aud?: number | null;
+  assigned_vendors?: AdminAssignedVendorSummary[];
   created_at: string;
 }
 

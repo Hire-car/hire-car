@@ -44,4 +44,22 @@ Every vehicle photograph across the entire platform must ALWAYS be displayed com
   - `resize=cover` in Supabase transformation URLs (forces server-side cropping).
   - Hover zoom scaling (`group-hover:scale-*`) on contained vehicle images (creates optical edge clipping).
 - **Exceptions**: Vendor logos and circular avatars (`rounded-full`) may use `object-cover`.
-- **Regression Protection**: Enforced statically and dynamically via `src/__tests__/vehicle-image-full-display.test.tsx` and `src/__tests__/marketplace-visibility-and-indexing.test.tsx`.
+- **Regression Protection**: Enforced statically and dynamically via `src/__tests__/vehicle-image-full-display.test.tsx`, `src/__tests__/marketplace-visibility-and-indexing.test.tsx`, and `src/__tests__/ui-typography-pricing-leads-qa.test.tsx`.
+
+## UI Typography, Detail Pricing & Admin Leads Standards
+
+- **Consistent Vehicle Title Scale**:
+  - Public detail H1 (`src/app/(public)/cars/[slug]/page.tsx`) uses `text-xl sm:text-2xl font-bold tracking-tight leading-snug` so headings remain scannable and balanced across desktop and mobile viewports.
+  - Marketplace cards (`src/components/vehicle-card.tsx` across `default`, `grid`, `featured`, `list`, and `compact`) and vendor fleet rows (`src/app/vendor/vehicles/page.tsx`) use a uniform `text-sm sm:text-base font-bold` heading scale.
+- **Detail-Page Single-Line Pricing (`src/components/vehicle-detail-pricing.tsx`)**:
+  - Daily rate sits on the left and Weekly rate sits on the right inside a responsive 2-column horizontal bar (`grid-cols-2 items-center`), keeping offer strikethrough/savings badges consistent with listing cards.
+  - When `weekly_rate_aud` is missing (`null` or `<= 0`), an inline `Weekly — Not provided` placeholder renders directly in the right column without stacking or fabricating `7 × daily`.
+- **Admin Leads Full Detail Drawer (`src/app/admin/leads/lead-detail-dialog.tsx`)**:
+  - Clicking a customer name or the **Details** action on `/admin/leads` opens a read-only `Dialog` displaying customer contact (plus verified phone badge), vehicle & rate snapshot, pickup location, return/drop-off location (defaulting to same as pickup when no separate drop-off field is present), start/end dates + trip duration, full customer message, lead source, primary vendor, `lead_vendor_assignments`, and `lead_shares` without altering vendor-scoped RLS isolation.
+
+## UI Changelog
+- **2026-12-11 (Targeted Typography, Detail Pricing, Full-Fit Image & Admin Leads Fix)**:
+  - Standardized vehicle title typography across `cars/[slug]`, `VehicleCard` (`default`, `list`, `compact`), and `vendor/vehicles`.
+  - Extracted `VehicleDetailPricing` to place Daily and Weekly pricing (or inline `Weekly — Not provided`) on one responsive horizontal row on `/cars/[slug]`.
+  - Enforced `bg-white` + `object-contain` frames on `ImageGallery` thumbnails, `vendor/vehicles/vehicle-form.tsx` upload previews, and newly added `"Your Fleet"` thumbnails in `src/app/vendor/vehicles/page.tsx`.
+  - Expanded `/admin/leads` query (`phone_verified`, rate snapshots, `lead_vendor_assignments`) and added `LeadDetailDialog` + `Pickup & Dates` summary column in `AdminLeadsTable`.

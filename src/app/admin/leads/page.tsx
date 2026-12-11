@@ -16,24 +16,29 @@ export default async function AdminLeadsPage() {
   const supabase = createAdminClient();
 
   // Fetch form/enquiry leads, WhatsApp leads, eligible vendors, and recent share history in parallel
+  const richLeadsPromise = supabase
+    .from("leads")
+    .select(
+      `
+      id, vendor_id, vehicle_id, customer_name, customer_email, customer_phone, phone_verified,
+      pickup_city, start_date, end_date, message, status, created_at,
+      snapshot_price_per_day_aud, snapshot_offer_price_aud,
+      organizations(id, name),
+      vehicles(id, title),
+      lead_vendor_assignments(organization_id, assignment_source, status, organizations(name))
+    `,
+      { count: "exact" },
+    )
+    .order("created_at", { ascending: false })
+    .limit(200);
+
   const [
-    { data: leads, count: totalLeads, error },
+    richLeadsRes,
     { data: waLeads, count: totalWaLeads, error: waError },
     eligibleVendors,
     initialSharesByLeadId,
   ] = await Promise.all([
-    supabase
-      .from("leads")
-      .select(
-        `
-        id, vendor_id, customer_name, customer_email, customer_phone, pickup_city, start_date, end_date, message, status, created_at,
-        organizations(id, name),
-        vehicles(id, title)
-      `,
-        { count: "exact" },
-      )
-      .order("created_at", { ascending: false })
-      .limit(200),
+    richLeadsPromise,
     supabase
       .from("whatsapp_leads")
       .select(
@@ -46,30 +51,81 @@ export default async function AdminLeadsPage() {
     getAllLeadSharingHistory(500),
   ]);
 
+  let leads = richLeadsRes.data as Array<Record<string, unknown>> | null;
+  let totalLeads = richLeadsRes.count;
+  const error = richLeadsRes.error;
+
   if (error) {
-    console.error("Failed to fetch leads:", error.message);
+    console.error("Failed to fetch full leads join, falling back to base query:", error.message);
+    const fallbackRes = await supabase
+      .from("leads")
+      .select(
+        `
+        id, vendor_id, vehicle_id, customer_name, customer_email, customer_phone,
+        pickup_city, start_date, end_date, message, status, created_at,
+        organizations(id, name),
+        vehicles(id, title)
+      `,
+        { count: "exact" },
+      )
+      .order("created_at", { ascending: false })
+      .limit(200);
+    leads = (fallbackRes.data as Array<Record<string, unknown>> | null) ?? [];
+    totalLeads = fallbackRes.count ?? leads.length;
+    if (fallbackRes.error) {
+      console.error("Failed to fetch leads:", fallbackRes.error.message);
+    }
   }
 
   if (waError) {
     console.error("Failed to fetch WhatsApp leads:", waError.message);
   }
 
-  const tableData = (leads ?? []).map((lead) => ({
-    id: lead.id,
-    vendor_id: lead.vendor_id ?? null,
-    customer_name: lead.customer_name ?? "Anonymous",
-    customer_email: lead.customer_email ?? "",
-    customer_phone: lead.customer_phone ?? "",
-    pickup_city: lead.pickup_city ?? "",
-    start_date: lead.start_date ?? null,
-    end_date: lead.end_date ?? null,
-    message: lead.message ?? null,
-    lead_type: "enquiry",
-    status: lead.status ?? "new",
-    vendor_name: (lead.organizations as unknown as { name: string })?.name ?? "Unknown",
-    vehicle_title: (lead.vehicles as unknown as { title: string })?.title ?? "N/A",
-    created_at: lead.created_at,
-  }));
+  const tableData = (leads ?? []).map((lead) => {
+    const vehicleTitle = (lead.vehicles as unknown as { title?: string } | null)?.title;
+    const rawAssignments = Array.isArray(lead.lead_vendor_assignments)
+      ? (lead.lead_vendor_assignments as Array<{
+          organization_id?: string;
+          assignment_source?: string;
+          status?: string;
+          organizations?: { name?: string } | null;
+        }>)
+      : [];
+
+    const assignedVendors = rawAssignments.map((a) => ({
+      organizationId: String(a.organization_id ?? ""),
+      vendorName: a.organizations?.name ?? "Vendor",
+      assignmentSource: a.assignment_source ?? "primary",
+      status: a.status ?? "new",
+    }));
+
+    const hasVehicle = Boolean(lead.vehicle_id || vehicleTitle);
+
+    return {
+      id: String(lead.id),
+      vendor_id: (lead.vendor_id as string | null) ?? null,
+      customer_name: (lead.customer_name as string | null) ?? "Anonymous",
+      customer_email: (lead.customer_email as string | null) ?? "",
+      customer_phone: (lead.customer_phone as string | null) ?? "",
+      phone_verified: Boolean(lead.phone_verified),
+      pickup_city: (lead.pickup_city as string | null) ?? "",
+      return_location: null as string | null,
+      start_date: (lead.start_date as string | null) ?? null,
+      end_date: (lead.end_date as string | null) ?? null,
+      message: (lead.message as string | null) ?? null,
+      lead_type: hasVehicle ? "enquiry" : "general",
+      lead_source: hasVehicle ? "Vehicle Enquiry" : "General Location Lead",
+      status: (lead.status as string | null) ?? "new",
+      vendor_name: (lead.organizations as unknown as { name?: string } | null)?.name ?? "Unknown",
+      vehicle_title: vehicleTitle ?? "N/A",
+      snapshot_price_per_day_aud:
+        typeof lead.snapshot_price_per_day_aud === "number" ? lead.snapshot_price_per_day_aud : null,
+      snapshot_offer_price_aud:
+        typeof lead.snapshot_offer_price_aud === "number" ? lead.snapshot_offer_price_aud : null,
+      assigned_vendors: assignedVendors,
+      created_at: String(lead.created_at),
+    };
+  });
 
   const waTableData = (waLeads ?? []).map((lead) => ({
     id: lead.id,
