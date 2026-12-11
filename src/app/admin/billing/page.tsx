@@ -1,30 +1,40 @@
 import { requireAdmin } from "@/lib/security/auth";
 import { createAdminClient } from "@/lib/supabase/admin";
+import { safeUnstableCache } from "@/lib/cache/safe-cache";
 import { AdminBillingTable } from "./billing-table";
 
 export const metadata = {
   title: "Billing Overview",
 };
 
+const getCachedBillingSubscriptions = safeUnstableCache(
+  async () => {
+    const supabase = createAdminClient();
+    const { data: subscriptions, error } = await supabase
+      .from("subscriptions")
+      .select(
+        `
+        id, plan_code, status, current_period_start, current_period_end, created_at,
+        organizations(id, name)
+      `,
+      )
+      .order("created_at", { ascending: false })
+      .limit(200);
+
+    if (error) {
+      throw new Error(`Failed to fetch subscriptions: ${error.message}`);
+    }
+
+    return subscriptions ?? [];
+  },
+  ["admin-billing-page-v1"],
+  { revalidate: 60, tags: ["admin-billing", "subscriptions"] },
+);
+
 export default async function AdminBillingPage() {
   await requireAdmin();
-  const supabase = createAdminClient();
 
-  // Fetch subscriptions
-  const { data: subscriptions, error } = await supabase
-    .from("subscriptions")
-    .select(
-      `
-      id, plan_code, status, current_period_start, current_period_end, created_at,
-      organizations(id, name)
-    `,
-    )
-    .order("created_at", { ascending: false })
-    .limit(200);
-
-  if (error) {
-    throw new Error(`Failed to fetch subscriptions: ${error.message}`);
-  }
+  const subscriptions = await getCachedBillingSubscriptions();
 
   const tableData = (subscriptions ?? []).map((sub) => ({
     id: sub.id,

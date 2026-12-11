@@ -64,3 +64,23 @@ Every vehicle photograph across the entire platform must ALWAYS be displayed com
   - Extracted `VehicleDetailPricing` to place Daily and Weekly pricing (or inline `Weekly — Not provided`) on one responsive horizontal row on `/cars/[slug]`.
   - Enforced `bg-white` + `object-contain` frames on `ImageGallery` thumbnails, `vendor/vehicles/vehicle-form.tsx` upload previews, and newly added `"Your Fleet"` thumbnails in `src/app/vendor/vehicles/page.tsx`.
   - Expanded `/admin/leads` query (`phone_verified`, rate snapshots, `lead_vendor_assignments`) and added `LeadDetailDialog` + `Pickup & Dates` summary column in `AdminLeadsTable`.
+
+## Performance Optimization
+
+### Root Causes Addressed
+1. **Duplicate Admin Auth DB Waterfalls (`src/lib/security/auth.ts`)**: `AdminLayout` (`requireAdmin()` + `getUserAdminRole()`) and child page guards (`requireAdminRole()`, `requireOwnerOrSuperAdmin()`) previously triggered up to `3–4` sequential uncached `admin_roles` lookups per admin page navigation. Now a single per-request React `cache()` helper (`getCachedAdminRoleRecord(userId)`) fetches the active role row once and serves every role/access check in memory.
+2. **Sequential Admin Page Waterfalls & Over-Fetching**:
+   - `/admin/vendors` (`src/app/admin/vendors/page.tsx`) previously ran its `organizations` query *before* `Promise.all([4 counts])` and hydrated full `branches(id, name, city, status)` arrays plus unused `website`/`address` columns just to compute `branches.length`. It now fetches `branches(count)` and runs the list query + 4 count queries in one parallel `Promise.all`.
+   - `/admin/vendors`, `/admin/branches`, `/admin/listings`, `/admin/subscriptions`, and `/admin/billing` now use `safeUnstableCache` (`src/lib/cache/safe-cache.ts`, `revalidate: 60`) with tagged invalidation (`admin-vendors`, `admin-branches`, `admin-listings`, `admin-subscriptions`, `admin-billing`) invoked on mutations in `src/app/admin/actions.ts` and `src/app/admin/lifecycle-actions.ts`.
+   - Admin search inputs (`vendors-table.tsx`, `branches-table.tsx`) use `useDeferredValue` to keep keystrokes responsive on large tables.
+3. **Public Storefront & Search Waterfalls**:
+   - `/vendors/[slug]` (`src/app/(public)/vendors/[slug]/page.tsx`) deduplicates its organization lookup across `generateMetadata` and the page via React `cache()` (`getCachedApprovedOrg`) and parallelizes `vehicleCount`, `reviews`, and `getVendorVehicles(org.id)` inside `Promise.all`.
+   - `/search` (`filter-sidebar.tsx` + `search-client.tsx`) decouples live slider drag updates from committed filter/API fetches with commit-on-release + `280ms` debounce, `startTransition` + `router.replace`, and `AbortController` request cancellation.
+4. **Composite Database Indexes (`supabase/migrations/20261211170000_performance_indexes.sql`)**:
+   - Added idempotent `(status, created_at DESC)` and sort/join indexes across `organizations`, `branches`, `vehicles`, `leads`, `subscriptions`, and `branch_subscriptions`.
+
+### Performance Changelog
+- **2026-12-11 (Site-Wide Query, Cache, Auth & Index Optimization)**:
+  - Deduplicated per-request `admin_roles` lookups in `src/lib/security/auth.ts`.
+  - Parallelized and slimmed `/admin/vendors`, added `safeUnstableCache` (`60s` + tag invalidations) across admin lists, and deferred client table search filtering.
+  - Parallelized `/vendors/[slug]` storefront queries and added `supabase/migrations/20261211170000_performance_indexes.sql`.

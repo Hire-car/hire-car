@@ -1,3 +1,4 @@
+import { cache } from "react";
 import { notFound } from "next/navigation";
 import Link from "next/link";
 
@@ -60,19 +61,28 @@ type VendorData = {
 // ── Metadata ───────────────────────────────────────────────────────────────
 export const revalidate = 3600;
 
+const getCachedApprovedOrg = cache(async function getCachedApprovedOrg(slug: string) {
+  const supabase = createAdminClient();
+  const { data: org } = await supabase
+    .from("organizations")
+    .select(`
+      id, name, slug, status, billing_email, website, phone, created_at,
+      about_business, vendor_faqs,
+      branches(id, name, city, state, status)
+    `)
+    .eq("slug", slug)
+    .eq("status", "approved")
+    .single();
+  return org ?? null;
+});
+
 export async function generateMetadata({
   params,
 }: {
   params: Promise<{ slug: string }>;
 }): Promise<Metadata> {
   const { slug } = await params;
-  const supabase = createAdminClient();
-  const { data } = await supabase
-    .from("organizations")
-    .select("name, branches(city, state, status)")
-    .eq("slug", slug)
-    .eq("status", "approved")
-    .single();
+  const data = await getCachedApprovedOrg(slug);
 
   if (!data) return {};
   const branches = (data.branches as unknown as Branch[]) ?? [];
@@ -93,36 +103,27 @@ export async function generateMetadata({
 }
 
 // ── Data fetching ──────────────────────────────────────────────────────────
-async function getVendor(slug: string): Promise<VendorData | null> {
-  const supabase = createAdminClient();
-
-  const { data: org } = await supabase
-    .from("organizations")
-    .select(`
-      id, name, slug, status, billing_email, website, phone, created_at,
-      about_business, vendor_faqs,
-      branches(id, name, city, state, status)
-    `)
-    .eq("slug", slug)
-    .eq("status", "approved")
-    .single();
-
+async function getVendorAndFleet(slug: string): Promise<{ vendor: VendorData; fleet: Vehicle[] } | null> {
+  const org = await getCachedApprovedOrg(slug);
   if (!org) return null;
 
-  // Count vehicles
-  const { count: vehicleCount } = await supabase
-    .from("vehicles")
-    .select("id", { count: "exact", head: true })
-    .eq("organization_id", org.id)
-    .eq("status", "approved");
+  const supabase = createAdminClient();
 
-  // Aggregate reviews
-  const { data: reviewData } = await supabase
-    .from("reviews")
-    .select("id, customer_name, rating, body, created_at")
-    .eq("organization_id", org.id)
-    .eq("status", "approved")
-    .order("created_at", { ascending: false });
+  // Fetch vehicle count, reviews, and storefront fleet in parallel
+  const [{ count: vehicleCount }, { data: reviewData }, fleet] = await Promise.all([
+    supabase
+      .from("vehicles")
+      .select("id", { count: "exact", head: true })
+      .eq("organization_id", org.id)
+      .eq("status", "approved"),
+    supabase
+      .from("reviews")
+      .select("id, customer_name, rating, body, created_at")
+      .eq("organization_id", org.id)
+      .eq("status", "approved")
+      .order("created_at", { ascending: false }),
+    getVendorVehicles(org.id),
+  ]);
 
   const reviewCount = reviewData?.length ?? 0;
   const averageRating =
@@ -139,24 +140,27 @@ async function getVendor(slug: string): Promise<VendorData | null> {
   const state = firstBranch?.state ?? "";
 
   return {
-    id: org.id,
-    name: org.name,
-    slug: org.slug,
-    city,
-    state,
-    verified: true,
-    description: null,
-    about_business: ((org as unknown) as Record<string, unknown>).about_business as string | null ?? null,
-    vendor_faqs: Array.isArray(((org as unknown) as Record<string, unknown>).vendor_faqs) ? ((org as unknown) as Record<string, unknown>).vendor_faqs as { question: string; answer: string }[] : [],
-    phone: org.phone ?? null,
-    email: org.billing_email ?? null,
-    website: org.website ?? null,
-    created_at: org.created_at,
-    branches,
-    vehicleCount: vehicleCount ?? 0,
-    averageRating: reviewCount > 0 ? Math.round(averageRating! * 10) / 10 : null,
-    reviewCount,
-    reviews: reviewData ?? [],
+    vendor: {
+      id: org.id,
+      name: org.name,
+      slug: org.slug,
+      city,
+      state,
+      verified: true,
+      description: null,
+      about_business: ((org as unknown) as Record<string, unknown>).about_business as string | null ?? null,
+      vendor_faqs: Array.isArray(((org as unknown) as Record<string, unknown>).vendor_faqs) ? ((org as unknown) as Record<string, unknown>).vendor_faqs as { question: string; answer: string }[] : [],
+      phone: org.phone ?? null,
+      email: org.billing_email ?? null,
+      website: org.website ?? null,
+      created_at: org.created_at,
+      branches,
+      vehicleCount: vehicleCount ?? 0,
+      averageRating: reviewCount > 0 ? Math.round(averageRating! * 10) / 10 : null,
+      reviewCount,
+      reviews: reviewData ?? [],
+    },
+    fleet,
   };
 }
 
@@ -266,11 +270,11 @@ export default async function VendorPage({
   params: Promise<{ slug: string }>;
 }) {
   const { slug } = await params;
-  const vendor = await getVendor(slug);
+  const result = await getVendorAndFleet(slug);
 
-  if (!vendor) notFound();
+  if (!result) notFound();
 
-  const fleet = await getVendorVehicles(vendor.id);
+  const { vendor, fleet } = result;
 
   const memberSince = new Date(vendor.created_at).getFullYear();
 

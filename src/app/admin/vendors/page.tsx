@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { requireAdminRole } from "@/lib/security/auth";
 import { createAdminClient } from "@/lib/supabase/admin";
+import { safeUnstableCache } from "@/lib/cache/safe-cache";
 import { Badge } from "@/components/ui/badge";
 import { AdminVendorsTable } from "./vendors-table";
 import { moderateVendor } from "../actions";
@@ -13,59 +14,73 @@ interface AdminVendorsPageProps {
   searchParams: Promise<{ status?: string; page?: string }>;
 }
 
+const getCachedVendorsPageData = safeUnstableCache(
+  async (statusFilter: string, page: number, pageSize: number) => {
+    const supabase = createAdminClient();
+    const from = (page - 1) * pageSize;
+    const to = from + pageSize - 1;
+
+    // Fetch paged vendors and all 4 status counts in a single parallel batch
+    const [
+      { data: vendors, error },
+      { count: pendingCount },
+      { count: approvedCount },
+      { count: suspendedCount },
+      { count: rejectedCount },
+    ] = await Promise.all([
+      supabase
+        .from("organizations")
+        .select(
+          `
+          id, name, slug, abn, billing_email, phone, status, created_at, suspended_at,
+          branches(count),
+          organization_members(user_id, profiles(full_name))
+        `,
+        )
+        .eq("status", statusFilter)
+        .order("created_at", { ascending: false })
+        .range(from, to),
+      supabase.from("organizations").select("id", { count: "exact", head: true }).eq("status", "pending"),
+      supabase.from("organizations").select("id", { count: "exact", head: true }).eq("status", "approved"),
+      supabase.from("organizations").select("id", { count: "exact", head: true }).eq("status", "suspended"),
+      supabase.from("organizations").select("id", { count: "exact", head: true }).eq("status", "rejected"),
+    ]);
+
+    if (error) {
+      throw new Error(`Failed to fetch vendors: ${error.message}`);
+    }
+
+    return {
+      vendors: vendors ?? [],
+      counts: {
+        pending: pendingCount ?? 0,
+        approved: approvedCount ?? 0,
+        suspended: suspendedCount ?? 0,
+        rejected: rejectedCount ?? 0,
+      },
+    };
+  },
+  ["admin-vendors-page-v1"],
+  { revalidate: 60, tags: ["admin-vendors", "vendors"] },
+);
 
 export default async function AdminVendorsPage({ searchParams }: AdminVendorsPageProps) {
   await requireAdminRole(["moderator", "super_admin"]);
   const params = await searchParams;
-  const supabase = createAdminClient();
 
-  // Fetch vendors
   const statusFilter = params.status || "pending";
-  const page = parseInt(params.page || "1", 10);
+  const page = Math.max(1, parseInt(params.page || "1", 10) || 1);
   const pageSize = 20;
-  const from = (page - 1) * pageSize;
-  const to = from + pageSize - 1;
 
-  const { data: vendors, error } = await supabase
-    .from("organizations")
-    .select(
-      `
-      id, name, slug, abn, billing_email, website, phone, address, status, created_at, suspended_at,
-      branches(id, name, city, status),
-      organization_members(user_id, profiles(full_name))
-    `,
-    )
-    .eq("status", statusFilter)
-    .order("created_at", { ascending: false })
-    .range(from, to);
-
-  if (error) {
-    throw new Error(`Failed to fetch vendors: ${error.message}`);
-  }
-
-  // Count by status
-  const [
-    { count: pendingCount },
-    { count: approvedCount },
-    { count: suspendedCount },
-    { count: rejectedCount },
-  ] = await Promise.all([
-    supabase.from("organizations").select("id", { count: "exact", head: true }).eq("status", "pending"),
-    supabase.from("organizations").select("id", { count: "exact", head: true }).eq("status", "approved"),
-    supabase.from("organizations").select("id", { count: "exact", head: true }).eq("status", "suspended"),
-    supabase.from("organizations").select("id", { count: "exact", head: true }).eq("status", "rejected"),
-  ]);
-
-  const counts = {
-    pending: pendingCount ?? 0,
-    approved: approvedCount ?? 0,
-    suspended: suspendedCount ?? 0,
-    rejected: rejectedCount ?? 0,
-  };
+  const { vendors, counts } = await getCachedVendorsPageData(statusFilter, page, pageSize);
 
   // Transform vendors for the DataTable
-  const tableData = (vendors ?? []).map((vendor) => {
-    const branches = (vendor.branches as unknown as { id: string; name: string; city: string; status: string }[]) ?? [];
+  const tableData = vendors.map((vendor) => {
+    const branchesRaw = (vendor.branches as unknown as Array<{ count?: number; id?: string }>) ?? [];
+    const branchCount =
+      branchesRaw.length > 0 && typeof branchesRaw[0]?.count === "number"
+        ? branchesRaw[0].count
+        : branchesRaw.length;
     const members = (vendor.organization_members as unknown as { user_id: string; profiles: { full_name: string } }[]) ?? [];
     const owner = members[0]?.profiles?.full_name ?? "Unknown";
 
@@ -77,7 +92,7 @@ export default async function AdminVendorsPage({ searchParams }: AdminVendorsPag
       billing_email: vendor.billing_email ?? "",
       phone: vendor.phone ?? "",
       owner,
-      branchCount: branches.length,
+      branchCount,
       status: vendor.status as string,
       created_at: vendor.created_at,
       suspended_at: vendor.suspended_at as string | null,

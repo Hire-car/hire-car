@@ -1,7 +1,7 @@
 "use client";
 
 /* eslint-disable @typescript-eslint/no-unused-vars */
-import { useState, useMemo } from "react";
+import { useState, useMemo, useDeferredValue } from "react";
 import { DataTable, type DataTableColumn } from "@/components/data-table";
 import { Badge } from "@/components/ui/badge";
 import { Search, Sparkles } from "lucide-react";
@@ -38,10 +38,11 @@ const statusBadgeVariant = (status: string) => {
 
 export function AdminBranchesTable({ data, statusFilter = "all" }: AdminBranchesTableProps) {
   const [search, setSearch] = useState("");
+  const deferredSearch = useDeferredValue(search);
 
   const filteredData = useMemo(() => {
-    if (!search.trim()) return data;
-    const q = search.toLowerCase();
+    if (!deferredSearch.trim()) return data;
+    const q = deferredSearch.toLowerCase();
     return data.filter(
       (b) =>
         b.name.toLowerCase().includes(q) ||
@@ -49,7 +50,7 @@ export function AdminBranchesTable({ data, statusFilter = "all" }: AdminBranches
         b.vendor_name.toLowerCase().includes(q) ||
         b.state.toLowerCase().includes(q)
     );
-  }, [data, search]);
+  }, [data, deferredSearch]);
 
   const columns: DataTableColumn<Record<string, unknown>>[] = [
     {

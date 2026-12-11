@@ -4,6 +4,7 @@
 import { requireAdminRole } from "@/lib/security/auth";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { revalidatePath } from "next/cache";
+import { safeRevalidateTag } from "@/lib/cache/safe-cache";
 import { z } from "zod";
 import { invalidatePseo } from "@/lib/seo/invalidate";
 import { invalidatePseoForVehicle } from "@/lib/seo/vehicle-invalidation";
@@ -85,6 +86,10 @@ export async function moderateVendor(rawAction: string, rawVendorId: string, raw
 
   revalidatePath("/admin/vendors");
   revalidatePath("/admin");
+  safeRevalidateTag("admin-vendors");
+  safeRevalidateTag("vendors");
+  safeRevalidateTag("admin-branches");
+  safeRevalidateTag("admin-subscriptions");
 }
 
 const ModerateBranchSchema = z.object({
@@ -143,6 +148,10 @@ export async function moderateBranch(rawAction: string, rawBranchId: string, raw
 
   revalidatePath("/admin/branches");
   revalidatePath("/admin");
+  safeRevalidateTag("admin-branches");
+  safeRevalidateTag("branches");
+  safeRevalidateTag("admin-vendors");
+  safeRevalidateTag("admin-subscriptions");
 }
 
 
@@ -242,6 +251,8 @@ export async function moderateListing(
 
   revalidatePath("/admin/listings");
   revalidatePath("/admin");
+  safeRevalidateTag("admin-listings");
+  safeRevalidateTag("vehicles");
 }
 
 const ModerateReviewSchema = z.object({
@@ -555,6 +566,10 @@ export async function transferBranchAction(formData: FormData) {
 
     revalidatePath("/admin/branches");
     revalidatePath("/admin/vendors");
+    safeRevalidateTag("admin-branches");
+    safeRevalidateTag("branches");
+    safeRevalidateTag("admin-vendors");
+    safeRevalidateTag("admin-subscriptions");
     
     return { success: true };
   } catch (err: any) {

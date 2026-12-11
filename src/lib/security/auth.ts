@@ -62,43 +62,49 @@ export function userHasPlatformRole(
   return typeof platformRole === "string" && roles.includes(platformRole);
 }
 
+/**
+ * Single per-request cached lookup of the signed-in user's active admin role.
+ * Reused across AdminLayout + page guards (`requireAdmin`, `getUserAdminRole`,
+ * `requireOwnerOrSuperAdmin`, `requireAdminRole`) so each admin navigation
+ * executes at most ONE `admin_roles` query instead of 3-4 sequential queries.
+ */
+const getCachedAdminRoleRecord = cache(async function getCachedAdminRoleRecord(
+  userId: string,
+): Promise<string | null> {
+  const supabase = createAdminClient();
+  const { data } = await supabase
+    .from("admin_roles")
+    .select("role")
+    .eq("user_id", userId)
+    .eq("active", true)
+    .maybeSingle();
+
+  return typeof data?.role === "string" ? data.role : null;
+});
+
 async function userHasAdminRoleRecord(
   userId: string,
   roles?: string[],
 ) {
-  const supabase = createAdminClient();
-  let query = supabase
-    .from("admin_roles")
-    .select("role")
-    .eq("user_id", userId)
-    .eq("active", true);
-
+  const role = await getCachedAdminRoleRecord(userId);
+  if (!role) return false;
   if (roles && roles.length > 0) {
-    query = query.in("role", roles);
+    return roles.includes(role);
   }
-
-  const { data } = await query.maybeSingle();
-
-  return !!data;
+  return true;
 }
 
 export const userHasAdminAccess = cache(async function userHasAdminAccess(user: SupabaseUser) {
   if (isAllowlistedAdminEmail(user.email)) return true;
-  return userHasPlatformRole(user) || userHasAdminRoleRecord(user.id);
+  if (userHasPlatformRole(user)) return true;
+  return userHasAdminRoleRecord(user.id);
 });
 
 export const getUserAdminRole = cache(async function getUserAdminRole(user: SupabaseUser): Promise<string> {
   if (isAllowlistedAdminEmail(user.email)) return "super_admin";
 
-  const supabase = createAdminClient();
-  const { data } = await supabase
-    .from("admin_roles")
-    .select("role")
-    .eq("user_id", user.id)
-    .eq("active", true)
-    .maybeSingle();
-
-  if (data?.role) return data.role;
+  const dbRole = await getCachedAdminRoleRecord(user.id);
+  if (dbRole) return dbRole;
 
   const platformRole = user.app_metadata?.platform_role;
   if (platformRole === "owner" || platformRole === "super_admin") {
