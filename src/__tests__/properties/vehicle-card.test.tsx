@@ -97,12 +97,15 @@ const baseVehicle: Vehicle = {
 };
 
 describe("VehicleCard Image 3 pricing and field gating", () => {
-  it("hides weekly rate pill when weeklyRateAud is absent and displays daily price, location, and CTA", () => {
+  it("shows explicit missing weekly rate notice when weeklyRateAud is absent and displays daily price, location, and CTA", () => {
     const { container, unmount } = render(<VehicleCard vehicle={{ ...baseVehicle, weeklyRateAud: null }} />);
     const text = container.textContent || "";
     expect(text).toContain("$45");
     expect(text).toContain("/day");
+    expect(text).toContain("Weekly rate not provided");
     expect(text).not.toContain("/week");
+    expect(text).not.toContain("$315"); // must never fabricate 7x daily
+    expect(text).not.toContain("$0");
     expect(text).toContain("2023 Test Car");
     expect(text).toContain("Sydney, NSW");
     expect(text).toContain("Check Availability");

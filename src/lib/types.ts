@@ -16,6 +16,7 @@ export type Vehicle = {
   postcode?: string | null;
   serviceSuburbs?: string[];
   pricePerDayAud: number;
+  offerPriceAud?: number | null;
   seats: number;
   fuel: string;
   transmission: string;

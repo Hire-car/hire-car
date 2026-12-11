@@ -58,12 +58,14 @@ describe("Marketplace Vehicle Card & Indexing Synchronization Integrity", () => 
       expect(container.querySelector("button[aria-label='Save vehicle']")).not.toBeNull();
     });
 
-    it("gracefully hides weekly price when weeklyRateAud is unavailable", () => {
+    it("shows Weekly rate not provided when weeklyRateAud is unavailable without fabricating a rate", () => {
       const dailyOnly = { ...sampleVehicle, weeklyRateAud: null };
       const { container } = render(<VehicleCard vehicle={dailyOnly} priority={true} />);
       expect(container.textContent).toContain("$320");
       expect(container.textContent).toContain("/day");
+      expect(container.textContent).toContain("Weekly rate not provided");
       expect(container.textContent).not.toContain("/week");
+      expect(container.textContent).not.toContain("$2240");
     });
   });
 });

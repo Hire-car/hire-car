@@ -30,6 +30,7 @@ interface EnquiryWidgetProps {
   } | null;
   instantBook?: boolean;
   pricePerDay: number;
+  weeklyRateAud?: number | null;
   offerPrice?: number | null;
   offerLabel?: string | null;
   defaultCity?: string;
@@ -44,6 +45,7 @@ export function EnquiryWidget({
   userProfile,
   instantBook,
   pricePerDay,
+  weeklyRateAud,
   offerPrice,
   offerLabel,
   defaultCity,
@@ -60,12 +62,19 @@ export function EnquiryWidget({
   const [formMode, setFormMode] = useState<"book" | "message" | "email">("book");
 
   // Effective pricing calculations
+  const hasDailyRate = Number.isFinite(pricePerDay) && pricePerDay > 0;
+  const hasWeeklyRate =
+    typeof weeklyRateAud === "number" &&
+    Number.isFinite(weeklyRateAud) &&
+    weeklyRateAud > 0;
   const effectiveDailyPrice =
-    offerPrice && offerPrice > 0 && offerPrice < pricePerDay
+    hasDailyRate && offerPrice && offerPrice > 0 && offerPrice < pricePerDay
       ? offerPrice
-      : pricePerDay;
-  const hasDiscount = effectiveDailyPrice < pricePerDay;
-  const dailySavings = pricePerDay - effectiveDailyPrice;
+      : hasDailyRate
+        ? pricePerDay
+        : 0;
+  const hasDiscount = hasDailyRate && effectiveDailyPrice < pricePerDay;
+  const dailySavings = hasDailyRate ? pricePerDay - effectiveDailyPrice : 0;
 
   // Form fields
   const [startDate, setStartDate] = useState("");
@@ -387,7 +396,7 @@ export function EnquiryWidget({
       </div>
 
       <div className="flex items-center justify-between mb-1">
-        <h2 className="text-xl font-bold text-slate-900">
+        <h2 className="!text-xl !font-bold !leading-snug text-slate-900">
           {formMode === "book"
             ? instantBook
               ? "Instant Book"
@@ -467,24 +476,47 @@ export function EnquiryWidget({
             </div>
 
             <div className="text-right">
-              <div className="flex items-baseline justify-end gap-1.5">
-                {hasDiscount && (
-                  <span className="text-sm font-semibold text-slate-400 line-through">
-                    ${daysCount > 1 ? originalTotalPrice : pricePerDay}
-                  </span>
-                )}
-                <span className="text-2xl sm:text-3xl font-black text-[#ea580c]">
-                  ${totalPrice}
-                </span>
-                <span className="text-[11px] font-bold text-slate-500 uppercase">
-                  AUD {startDate && endDate && daysCount > 1 ? `/ total` : "/ day"}
-                </span>
-              </div>
-              {hasDiscount && totalSavings > 0 && (
-                <p className="text-[11px] font-bold text-emerald-600 mt-0.5">
-                  You save ${totalSavings} AUD for this booking!
+              {hasDailyRate ? (
+                <>
+                  <div className="flex items-baseline justify-end gap-1.5">
+                    {hasDiscount && (
+                      <span className="text-sm font-semibold text-slate-400 line-through">
+                        ${daysCount > 1 ? originalTotalPrice : pricePerDay}
+                      </span>
+                    )}
+                    <span className="text-2xl sm:text-3xl font-black text-[#ea580c]">
+                      ${totalPrice}
+                    </span>
+                    <span className="text-[11px] font-bold text-slate-500 uppercase">
+                      AUD {startDate && endDate && daysCount > 1 ? `/ total` : "/ day"}
+                    </span>
+                  </div>
+                  {hasDiscount && totalSavings > 0 && (
+                    <p className="text-[11px] font-bold text-emerald-600 mt-0.5">
+                      You save ${totalSavings} AUD for this booking!
+                    </p>
+                  )}
+                </>
+              ) : (
+                <p className="text-xs font-semibold text-slate-500">
+                  Daily rate not provided
                 </p>
               )}
+              {hasWeeklyRate ? (
+                <p
+                  data-testid="enquiry-weekly-rate"
+                  className="text-[11px] font-semibold text-slate-700 mt-1"
+                >
+                  Weekly rate: <span className="font-bold text-[#ea580c]">${Math.round(weeklyRateAud!)}</span> AUD /week
+                </p>
+              ) : weeklyRateAud === null ? (
+                <p
+                  data-testid="enquiry-weekly-rate-missing"
+                  className="text-[11px] font-medium text-slate-500 mt-1"
+                >
+                  Weekly rate not provided
+                </p>
+              ) : null}
             </div>
           </div>
         </div>

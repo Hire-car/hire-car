@@ -13,7 +13,7 @@ export const getCachedVehicleDetails = unstable_cache(
       .from("vehicles")
       .select(`
         id, slug, title, notes, make, model, year, seats, fuel, transmission, category,
-        price_per_day_aud, offer_price_aud, offer_label, daily_distance_limit_km, extra_distance_fee_aud, instant_book, status, organization_id, views_count,
+        price_per_day_aud, weekly_rate_aud, offer_price_aud, offer_label, daily_distance_limit_km, extra_distance_fee_aud, instant_book, status, organization_id, views_count,
         organizations(id, name, slug, status, verified_at),
         branches(name, city, state, status, phone, whatsapp),
         vehicle_images(id, storage_path, alt_text, sort_order, approved),
@@ -111,14 +111,14 @@ export const getCachedSimilarVehicles = unstable_cache(
     ) => {
       const selectWithSuburb = `
         id, slug, title, make, model, year, seats, fuel, transmission, category,
-        price_per_day_aud, weekly_rate_aud, status, instant_book,
+        price_per_day_aud, offer_price_aud, weekly_rate_aud, status, instant_book,
         organizations!inner(name, slug),
         branches!inner(name, city, state, suburb, status),
         vehicle_images(storage_path, approved, sort_order)
       `;
       const selectLegacy = `
         id, slug, title, make, model, year, seats, fuel, transmission, category,
-        price_per_day_aud, weekly_rate_aud, status, instant_book,
+        price_per_day_aud, offer_price_aud, weekly_rate_aud, status, instant_book,
         organizations!inner(name, slug),
         branches!inner(name, city, state, status),
         vehicle_images(storage_path, approved, sort_order)
@@ -185,6 +185,7 @@ export const getCachedSimilarVehicles = unstable_cache(
         transmission: v.transmission,
         category: v.category,
         pricePerDayAud: v.price_per_day_aud,
+        offerPriceAud: (v as { offer_price_aud?: number | null }).offer_price_aud ?? null,
         weeklyRateAud: (v as { weekly_rate_aud?: number | null }).weekly_rate_aud ?? null,
         city: branch.city,
         state: branch.state,
