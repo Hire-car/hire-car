@@ -231,53 +231,52 @@ async function VehiclesContent({ searchParams }: VehiclesPageProps) {
                     <div className="flex-1 space-y-3 min-w-0">
                       <div className="flex items-center gap-3 flex-wrap">
                         <h3 className="text-sm sm:text-base font-bold text-slate-900 leading-snug">{vehicle.title}</h3>
-                      <span className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-semibold uppercase tracking-wider ${
-                        vehicle.status === "approved" ? "bg-emerald-100 text-emerald-700" :
-                        vehicle.status === "pending" ? "bg-amber-100 text-amber-700" :
-                        "bg-red-100 text-red-700"
-                      }`}>
-                        {vehicle.status}
-                      </span>
-                    </div>
-
-                    {vehicle.status === "pending" && (
-                      <div className="flex flex-col gap-1 text-xs text-amber-700 bg-amber-50 rounded-lg px-3 py-2 border border-amber-100 w-fit">
-                        <div className="flex items-center gap-1.5 font-semibold">
-                          <AlertCircle className="h-3.5 w-3.5 shrink-0" />
-                          <span>Missing details to be active:</span>
-                        </div>
-                        <ul className="flex flex-col gap-0.5 ml-5 list-disc font-medium">
-                          {(!vehicle.vin && !vehicle.license_plate) && <li>VIN or License Plate</li>}
-                          {!vehicle.color && <li>Color</li>}
-                          {!(imageCounts[vehicle.id] > 0) && <li>At least 1 Image</li>}
-                        </ul>
+                        <span className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-semibold uppercase tracking-wider ${vehicle.status === "approved" ? "bg-emerald-100 text-emerald-700" :
+                          vehicle.status === "pending" ? "bg-amber-100 text-amber-700" :
+                            "bg-red-100 text-red-700"
+                          }`}>
+                          {vehicle.status}
+                        </span>
                       </div>
-                    )}
 
-                    <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-sm text-slate-600">
-                      <span className="flex items-center gap-1.5 font-medium text-slate-900">
-                        <Tag className="h-4 w-4 text-slate-400" />
-                        ${vehicle.price_per_day_aud}/day
-                      </span>
-                      <span className="flex items-center gap-1.5">
-                        <MapPin className="h-4 w-4 text-slate-400" />
-                        {branch?.name} ({branch?.city})
-                      </span>
-                    </div>
+                      {vehicle.status === "pending" && (
+                        <div className="flex flex-col gap-1 text-xs text-amber-700 bg-amber-50 rounded-lg px-3 py-2 border border-amber-100 w-fit">
+                          <div className="flex items-center gap-1.5 font-semibold">
+                            <AlertCircle className="h-3.5 w-3.5 shrink-0" />
+                            <span>Missing details to be active:</span>
+                          </div>
+                          <ul className="flex flex-col gap-0.5 ml-5 list-disc font-medium">
+                            {(!vehicle.vin && !vehicle.license_plate) && <li>VIN or License Plate</li>}
+                            {!vehicle.color && <li>Color</li>}
+                            {!(imageCounts[vehicle.id] > 0) && <li>At least 1 Image</li>}
+                          </ul>
+                        </div>
+                      )}
 
-                    <div className="flex flex-wrap gap-2 text-xs text-slate-500">
-                      <span className="inline-flex items-center gap-1 bg-slate-100 px-2 py-1 rounded-md">
-                        <Car className="h-3.5 w-3.5" /> {vehicle.category}
-                      </span>
-                      <span className="inline-flex items-center gap-1 bg-slate-100 px-2 py-1 rounded-md">
-                        <Users className="h-3.5 w-3.5" /> {vehicle.seats} seats
-                      </span>
-                      <span className="inline-flex items-center gap-1 bg-slate-100 px-2 py-1 rounded-md">
-                        <Settings2 className="h-3.5 w-3.5" /> {vehicle.transmission}
-                      </span>
-                      <span className="inline-flex items-center gap-1 bg-slate-100 px-2 py-1 rounded-md">
-                        <Fuel className="h-3.5 w-3.5" /> {vehicle.fuel}
-                      </span>
+                      <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-sm text-slate-600">
+                        <span className="flex items-center gap-1.5 font-medium text-slate-900">
+                          <Tag className="h-4 w-4 text-slate-400" />
+                          ${vehicle.price_per_day_aud}/day
+                        </span>
+                        <span className="flex items-center gap-1.5">
+                          <MapPin className="h-4 w-4 text-slate-400" />
+                          {branch?.name} ({branch?.city})
+                        </span>
+                      </div>
+
+                      <div className="flex flex-wrap gap-2 text-xs text-slate-500">
+                        <span className="inline-flex items-center gap-1 bg-slate-100 px-2 py-1 rounded-md">
+                          <Car className="h-3.5 w-3.5" /> {vehicle.category}
+                        </span>
+                        <span className="inline-flex items-center gap-1 bg-slate-100 px-2 py-1 rounded-md">
+                          <Users className="h-3.5 w-3.5" /> {vehicle.seats} seats
+                        </span>
+                        <span className="inline-flex items-center gap-1 bg-slate-100 px-2 py-1 rounded-md">
+                          <Settings2 className="h-3.5 w-3.5" /> {vehicle.transmission}
+                        </span>
+                        <span className="inline-flex items-center gap-1 bg-slate-100 px-2 py-1 rounded-md">
+                          <Fuel className="h-3.5 w-3.5" /> {vehicle.fuel}
+                        </span>
                       </div>
                     </div>
                   </div>

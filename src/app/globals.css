@@ -159,33 +159,8 @@ body {
   font-size: 1rem; /* 16px minimum */
 }
 
-/* Friendly, clean typography (no extreme uppercase forcing) */
-h1, .h1 {
-  font-family: var(--font-heading);
-  font-weight: 800;
-  letter-spacing: var(--tracking-heading-lg);
-  font-size: var(--fluid-h1);
-}
-
-h2, .h2 {
-  font-family: var(--font-heading);
-  font-weight: 700;
-  letter-spacing: var(--tracking-heading-md);
-  font-size: var(--fluid-h2);
-}
-
-h3, .h3 {
-  font-family: var(--font-heading);
-  font-weight: 700;
-  letter-spacing: var(--tracking-heading-md);
-  font-size: var(--fluid-h3);
-}
-
-h4, h5, h6 {
-  font-family: var(--font-heading);
-  font-weight: 600;
-  letter-spacing: var(--tracking-heading-sm);
-}
+/* Base element typography lives inside the single @layer base block below
+   so Tailwind utility classes (e.g. text-xl, text-2xl) always take precedence. */
 
 ::selection {
   background: var(--primary);
@@ -316,6 +291,29 @@ h4, h5, h6 {
   }
   body {
     @apply bg-background text-foreground;
+  }
+  h1, .h1 {
+    font-family: var(--font-heading);
+    font-weight: 800;
+    letter-spacing: var(--tracking-heading-lg);
+    font-size: var(--fluid-h1);
+  }
+  h2, .h2 {
+    font-family: var(--font-heading);
+    font-weight: 700;
+    letter-spacing: var(--tracking-heading-md);
+    font-size: var(--fluid-h2);
+  }
+  h3, .h3 {
+    font-family: var(--font-heading);
+    font-weight: 700;
+    letter-spacing: var(--tracking-heading-md);
+    font-size: var(--fluid-h3);
+  }
+  h4, h5, h6 {
+    font-family: var(--font-heading);
+    font-weight: 600;
+    letter-spacing: var(--tracking-heading-sm);
   }
 }
 

@@ -59,6 +59,7 @@ Every vehicle photograph across the entire platform must ALWAYS be displayed com
 
 ## UI Changelog
 - **2026-12-11 (Targeted Typography, Detail Pricing, Full-Fit Image & Admin Leads Fix)**:
+  - Wrapped base `h1`–`h6` typography rules inside `@layer base` in `src/app/globals.css` so Tailwind `text-*` utilities cleanly control heading scales without `!important` hacks.
   - Standardized vehicle title typography across `cars/[slug]`, `VehicleCard` (`default`, `list`, `compact`), and `vendor/vehicles`.
   - Extracted `VehicleDetailPricing` to place Daily and Weekly pricing (or inline `Weekly — Not provided`) on one responsive horizontal row on `/cars/[slug]`.
   - Enforced `bg-white` + `object-contain` frames on `ImageGallery` thumbnails, `vendor/vehicles/vehicle-form.tsx` upload previews, and newly added `"Your Fleet"` thumbnails in `src/app/vendor/vehicles/page.tsx`.

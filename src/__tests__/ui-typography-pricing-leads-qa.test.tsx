@@ -71,8 +71,8 @@ describe("UI, Typography, Detail Pricing, Admin Leads & Full-Fit Image QA", () =
         try {
           const titleEl = screen.getByText(sampleVehicle.title);
           const cls = titleEl.getAttribute("class") || "";
-          expect(cls).toMatch(/!?text-sm/);
-          expect(cls).toMatch(/!?text-base/);
+          expect(cls).toMatch(/text-sm!?/);
+          expect(cls).toMatch(/text-base!?/);
           expect(cls).not.toContain("!text-lg");
           expect(cls).not.toContain("text-3xl");
           expect(cls).not.toContain("text-4xl");
