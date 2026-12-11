@@ -149,6 +149,15 @@ export function AdminVendorsTable({
     }
     return initial;
   });
+  const [paymentSourceByBranch, setPaymentSourceByBranch] = useState<Record<string, string>>(() => {
+    const initial: Record<string, string> = {};
+    for (const v of data) {
+      for (const b of v.branches) {
+        if (b.paymentSource) initial[b.id] = b.paymentSource;
+      }
+    }
+    return initial;
+  });
   const [busyBranchId, setBusyBranchId] = useState<string | null>(null);
   const [, startTransition] = useTransition();
   const [deleteWarning, setDeleteWarning] = useState<{
@@ -186,6 +195,8 @@ export function AdminVendorsTable({
     try {
       const res = await assignBranchPlanAction(branch.id, chosenPlan);
       if (res.success) {
+        setSelectedPlanByBranch((prev) => ({ ...prev, [branch.id]: chosenPlan }));
+        setPaymentSourceByBranch((prev) => ({ ...prev, [branch.id]: "manual_offline" }));
         toast.success(res.message);
         startTransition(() => router.refresh());
       } else {
@@ -453,7 +464,7 @@ export function AdminVendorsTable({
                                         Assign Plan
                                       </Button>
                                     </div>
-                                    {branch.paymentSource === "manual_offline" && (
+                                    {(paymentSourceByBranch[branch.id] ?? branch.paymentSource) === "manual_offline" && (
                                       <div className="mt-1">
                                         <span className="inline-flex items-center rounded-md bg-blue-50 border border-blue-200 px-1.5 py-0.5 text-[10px] font-medium text-blue-700">
                                           Manual / Offline

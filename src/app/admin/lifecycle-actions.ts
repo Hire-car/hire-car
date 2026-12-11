@@ -61,7 +61,7 @@ async function authorizeAdminAction(): Promise<
   { user: { id: string; email?: string } } | { errorResponse: AdminActionResponse }
 > {
   try {
-    const user = await requireAdminRole(["super_admin", "moderator"]);
+    const user = await requireAdminRole(["super_admin", "owner", "admin", "moderator", "finance"]);
     if (!user?.id) {
       return {
         errorResponse: {
