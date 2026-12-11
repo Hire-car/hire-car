@@ -86,7 +86,7 @@ export const getCachedVehicleMetadata = unstable_cache(
 
     let query = supabase
       .from("vehicles")
-      .select("title, make, model, year, category, price_per_day_aud, vehicle_images(storage_path, approved, sort_order), branches(city, state)")
+      .select("title, make, model, year, category, price_per_day_aud, vehicle_images(storage_path, approved, sort_order), branches(city, state, status), organizations(status)")
       .eq("status", "approved");
 
     if (isUuid) {
@@ -96,10 +96,17 @@ export const getCachedVehicleMetadata = unstable_cache(
     }
 
     const { data } = await query.maybeSingle();
+    if (!data) return null;
+
+    const metaOrg = data.organizations as unknown as { status?: string } | null;
+    const metaBranch = data.branches as unknown as { status?: string } | null;
+    if (metaOrg?.status !== "approved" || metaBranch?.status !== "approved") {
+      return null;
+    }
 
     return data;
   },
-  ["public-vehicle-metadata-v3"],
+  ["public-vehicle-metadata-v4"],
   { revalidate: 3600, tags: ["vehicles", "public"] }
 );
 
