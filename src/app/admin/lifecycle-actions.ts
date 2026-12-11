@@ -1,7 +1,7 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
-import { requireAdminRole } from "@/lib/security/auth";
+import { requireAdminRole, requireOwnerOrSuperAdmin } from "@/lib/security/auth";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { invalidatePseoForVehicle } from "@/lib/seo/vehicle-invalidation";
 import {
@@ -61,7 +61,7 @@ async function authorizeAdminAction(): Promise<
   { user: { id: string; email?: string } } | { errorResponse: AdminActionResponse }
 > {
   try {
-    const user = await requireAdminRole(["super_admin", "owner", "admin", "moderator", "finance"]);
+    const user = await requireAdminRole(["super_admin", "owner", "admin", "moderator"]);
     if (!user?.id) {
       return {
         errorResponse: {
@@ -76,6 +76,30 @@ async function authorizeAdminAction(): Promise<
       errorResponse: {
         success: false,
         message: "Unauthorized: Admin access required.",
+      },
+    };
+  }
+}
+
+async function authorizeOwnerAction(): Promise<
+  { user: { id: string; email?: string } } | { errorResponse: AdminActionResponse }
+> {
+  try {
+    const user = await requireOwnerOrSuperAdmin();
+    if (!user?.id) {
+      return {
+        errorResponse: {
+          success: false,
+          message: "Unauthorized: Owner or Super Admin access required.",
+        },
+      };
+    }
+    return { user };
+  } catch {
+    return {
+      errorResponse: {
+        success: false,
+        message: "Unauthorized: Owner or Super Admin access required.",
       },
     };
   }
@@ -127,7 +151,7 @@ export async function assignBranchPlanAction(
   branchId: string,
   planCode: string,
 ): Promise<AdminActionResponse<{ branchId: string; planCode: string; idempotent?: boolean }>> {
-  const auth = await authorizeAdminAction();
+  const auth = await authorizeOwnerAction();
   if ("errorResponse" in auth) return auth.errorResponse as AdminActionResponse<{
     branchId: string;
     planCode: string;
@@ -311,6 +335,7 @@ export async function assignBranchPlanAction(
     });
   }
 
+  revalidatePath("/admin/subscriptions");
   revalidatePath("/admin/vendors");
   revalidatePath("/admin/branches");
   revalidatePath("/admin/billing");
@@ -531,6 +556,7 @@ export async function updateBranchStatusAction(
     newState: { status: effectiveStatus, is_deleted: targetStatus === "deleted" },
   });
 
+  revalidatePath("/admin/subscriptions");
   revalidatePath("/admin/vendors");
   revalidatePath("/admin/branches");
   revalidatePath("/admin/listings");
@@ -814,7 +840,7 @@ export async function createVendorAndBranchAction(
   branchData: CreateVendorBranchInput,
   planCode: string,
 ): Promise<AdminActionResponse<CreateVendorAndBranchResult>> {
-  const auth = await authorizeAdminAction();
+  const auth = await authorizeOwnerAction();
   if ("errorResponse" in auth) {
     return auth.errorResponse as AdminActionResponse<CreateVendorAndBranchResult>;
   }
@@ -896,6 +922,7 @@ export async function createVendorAndBranchAction(
       plan_name?: string;
     };
 
+    revalidatePath("/admin/subscriptions");
     revalidatePath("/admin/vendors");
     revalidatePath("/admin/branches");
     revalidatePath("/admin/billing");
@@ -903,7 +930,7 @@ export async function createVendorAndBranchAction(
 
     return {
       success: true,
-      message: `Created vendor "${validOrg.name}", branch "${validBranch.name}", and assigned ${plan.name} (Manual / Offline).`,
+      message: `Created vendor "${validOrg.name}", branch "${validBranch.name}", and assigned ${plan.name} plan.`,
       data: {
         organizationId: payload.organization_id,
         organizationSlug: payload.organization_slug ?? orgSlug,
@@ -1007,13 +1034,27 @@ export async function createVendorAndBranchAction(
       .single();
     createdSub = retry.data;
     subErr = retry.error;
+
+    if (subErr && isMissingColumnOrTableError(subErr)) {
+      const orgSubFallback = await supabase
+        .from("subscriptions")
+        .insert({
+          organization_id: createdOrg.id,
+          plan_code: plan.code,
+          status: "active",
+        })
+        .select("id")
+        .single();
+      createdSub = orgSubFallback.data;
+      subErr = orgSubFallback.error;
+    }
   }
 
   if (subErr) {
     await supabase.from("organizations").delete().eq("id", createdOrg.id);
     return {
       success: false,
-      message: `Failed to assign manual subscription plan: ${subErr.message}`,
+      message: `Failed to assign subscription plan: ${subErr.message}`,
     };
   }
 
@@ -1038,6 +1079,7 @@ export async function createVendorAndBranchAction(
     },
   });
 
+  revalidatePath("/admin/subscriptions");
   revalidatePath("/admin/vendors");
   revalidatePath("/admin/branches");
   revalidatePath("/admin/billing");
@@ -1045,7 +1087,7 @@ export async function createVendorAndBranchAction(
 
   return {
     success: true,
-    message: `Created vendor "${validOrg.name}", branch "${validBranch.name}", and assigned ${plan.name} (Manual / Offline).`,
+    message: `Created vendor "${validOrg.name}", branch "${validBranch.name}", and assigned ${plan.name} plan.`,
     data: {
       organizationId: createdOrg.id,
       organizationSlug: createdOrg.slug,

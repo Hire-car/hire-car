@@ -11,6 +11,7 @@ const VEHICLE_ID = "c0000000-0000-4000-8000-000000000001";
 
 const mockAuthState = {
   isAdmin: true,
+  isOwner: true,
 };
 
 const mockDb = {
@@ -55,6 +56,12 @@ vi.mock("@/lib/security/auth", () => ({
   requireAdminRole: vi.fn(async () => {
     if (!mockAuthState.isAdmin) {
       throw new Error("NEXT_REDIRECT");
+    }
+    return { id: ADMIN_ID, email: "superadmin@hirecar.com.au" };
+  }),
+  requireOwnerOrSuperAdmin: vi.fn(async () => {
+    if (!mockAuthState.isAdmin || !mockAuthState.isOwner) {
+      throw new Error("NEXT_REDIRECT:/admin?error=owner_only");
     }
     return { id: ADMIN_ID, email: "superadmin@hirecar.com.au" };
   }),
@@ -402,7 +409,8 @@ import {
 import { getCachedVehicleDetails, getCachedVehicleMetadata } from "@/lib/data/public";
 import { searchVehicles } from "@/lib/search/typesense";
 import { AdminVendorsTable } from "@/app/admin/vendors/vendors-table";
-import { CreateVendorBranchModal } from "@/app/admin/vendors/create-vendor-modal";
+import { AdminSubscriptionsClient } from "@/app/admin/subscriptions/subscriptions-client";
+import { CreateVendorBranchModal } from "@/app/admin/subscriptions/create-vendor-branch-modal";
 import { AdminListingsTable } from "@/app/admin/listings/listings-table";
 
 describe("Superadmin Panel — Branch Lifecycle, Dynamic Plan Assignment, Vehicle Moderation & Public Visibility", () => {
@@ -410,6 +418,7 @@ describe("Superadmin Panel — Branch Lifecycle, Dynamic Plan Assignment, Vehicl
     cleanup();
     vi.clearAllMocks();
     mockAuthState.isAdmin = true;
+    mockAuthState.isOwner = true;
     mockDb.hardDeleteCalled = false;
     mockDb.rpcMode = "ok";
     mockDb.failBranchInsert = false;
@@ -615,17 +624,12 @@ describe("Superadmin Panel — Branch Lifecycle, Dynamic Plan Assignment, Vehicl
     });
   });
 
-  describe("6. Admin Panel UI Components (Vendor Email Search, Branch Plan Assign & Vehicle Table)", () => {
-    it("filters vendors by email and renders dynamic plan selector + branch status badge", () => {
-      const { getByLabelText, queryByText, getByTestId } = render(
+  describe("6. Admin Panel UI Components (Original Vendors Table, Subscriptions Plan UI & Vehicle Table)", () => {
+    it("keeps AdminVendorsTable in its original pre-feature state with zero plan assignment UI", () => {
+      const { getByPlaceholderText, queryByText } = render(
         <AdminVendorsTable
           statusFilter="all"
           moderateVendor={vi.fn(async () => ({}))}
-          plans={[
-            { code: "starter", name: "Starter", vehicleLimit: 10 },
-            { code: "growth", name: "Growth", vehicleLimit: 20 },
-            { code: "pro", name: "Pro", vehicleLimit: 50 },
-          ]}
           data={[
             {
               id: ORG_ID,
@@ -639,17 +643,6 @@ describe("Superadmin Panel — Branch Lifecycle, Dynamic Plan Assignment, Vehicl
               status: "approved",
               created_at: "2026-11-01T00:00:00Z",
               suspended_at: null,
-              branches: [
-                {
-                  id: BRANCH_ACTIVE_ID,
-                  name: "Sydney CBD Branch",
-                  city: "Sydney",
-                  state: "NSW",
-                  status: "approved",
-                  planCode: "starter",
-                  activeVehicleCount: 2,
-                },
-              ],
             },
             {
               id: "20000000-0000-4000-8000-000000000002",
@@ -663,19 +656,69 @@ describe("Superadmin Panel — Branch Lifecycle, Dynamic Plan Assignment, Vehicl
               status: "pending",
               created_at: "2026-11-02T00:00:00Z",
               suspended_at: null,
+            },
+          ]}
+        />,
+      );
+
+      const searchInput = getByPlaceholderText(
+        "Search vendors by name, ABN, email, or owner...",
+      );
+      fireEvent.change(searchInput, { target: { value: "vendor.sydney@hirecar.test" } });
+
+      expect(queryByText("Sydney Prestige Cars")).not.toBeNull();
+      expect(queryByText("Melbourne Drive Co")).toBeNull();
+      expect(queryByText(/Assign Plan/i)).toBeNull();
+      expect(queryByText(/Create New Vendor/i)).toBeNull();
+      expect(queryByText(/Manual \/ Offline/i)).toBeNull();
+    });
+
+    it("filters vendors/branches on AdminSubscriptionsClient and displays branch status + clean current plan", () => {
+      const { getByLabelText, queryByText, getByTestId, container } = render(
+        <AdminSubscriptionsClient
+          plans={[
+            { code: "starter", name: "Starter", vehicleLimit: 10 },
+            { code: "growth", name: "Growth", vehicleLimit: 20 },
+            { code: "pro", name: "Pro", vehicleLimit: 50 },
+          ]}
+          vendors={[
+            {
+              id: ORG_ID,
+              name: "Sydney Prestige Cars",
+              abn: "11223344551",
+              billing_email: "vendor.sydney@hirecar.test",
+              status: "approved",
+              branches: [
+                {
+                  id: BRANCH_ACTIVE_ID,
+                  name: "Sydney CBD Branch",
+                  city: "Sydney",
+                  state: "NSW",
+                  status: "approved",
+                  planCode: "starter",
+                },
+              ],
+            },
+            {
+              id: "20000000-0000-4000-8000-000000000002",
+              name: "Melbourne Drive Co",
+              abn: "11223344552",
+              billing_email: "vendor.melbourne@hirecar.test",
+              status: "pending",
               branches: [],
             },
           ]}
         />,
       );
 
-      // Search by email isolates only Sydney Prestige Cars
-      const emailSearch = getByLabelText("Search vendors by email");
-      fireEvent.change(emailSearch, { target: { value: "vendor.sydney@hirecar.test" } });
+      const searchInput = getByLabelText("Search vendors or branches");
+      fireEvent.change(searchInput, { target: { value: "vendor.sydney@hirecar.test" } });
 
       expect(queryByText("Sydney Prestige Cars")).not.toBeNull();
       expect(queryByText("Melbourne Drive Co")).toBeNull();
       expect(getByTestId(`branch-status-badge-${BRANCH_ACTIVE_ID}`).textContent).toBe("approved");
+      expect(getByTestId(`branch-current-plan-${BRANCH_ACTIVE_ID}`).textContent).toBe("Starter");
+      expect(container.textContent).not.toMatch(/Manual\s*\/\s*Offline/i);
     });
 
     it("renders vehicle image (object-contain), vendor/branch info, status badge, and actions trigger in AdminListingsTable", async () => {
@@ -841,7 +884,7 @@ describe("Superadmin Panel — Branch Lifecycle, Dynamic Plan Assignment, Vehicl
       expect(deletedBranchMeta).toBeNull();
     });
 
-    it("renders CreateVendorBranchModal with dynamic plans and Manual / Offline indicator", async () => {
+    it("renders CreateVendorBranchModal cleanly without Manual / Offline text and submits atomic creation", async () => {
       const { getByTestId, getByLabelText } = render(
         <CreateVendorBranchModal
           plans={[
@@ -852,13 +895,12 @@ describe("Superadmin Panel — Branch Lifecycle, Dynamic Plan Assignment, Vehicl
         />,
       );
 
-      fireEvent.click(getByTestId("open-create-vendor-modal"));
+      fireEvent.click(getByTestId("open-create-vendor-branch-modal"));
 
       await waitFor(() => {
-        expect(getByTestId("manual-offline-indicator").textContent).toContain(
-          "Manual / Offline Payment",
-        );
+        expect(getByTestId("submit-create-vendor-branch-btn")).toBeTruthy();
       });
+      expect(document.body.textContent).not.toMatch(/Manual\s*\/\s*Offline/i);
 
       fireEvent.change(getByLabelText("Vendor / Business Name *"), {
         target: { value: "Gold Coast Drive" },
@@ -879,7 +921,7 @@ describe("Superadmin Panel — Branch Lifecycle, Dynamic Plan Assignment, Vehicl
         target: { value: "50 Cavill Ave, Surfers Paradise QLD 4217" },
       });
 
-      fireEvent.click(getByTestId("submit-create-vendor-btn"));
+      fireEvent.click(getByTestId("submit-create-vendor-branch-btn"));
 
       await waitFor(() => {
         expect(mockDb.organizations.size).toBe(1);

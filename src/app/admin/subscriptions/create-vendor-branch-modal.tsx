@@ -3,16 +3,8 @@
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
-import {
-  Plus,
-  Building2,
-  MapPin,
-  CreditCard,
-  ShieldCheck,
-  Loader2,
-} from "lucide-react";
+import { Plus, Building2, MapPin, CreditCard, Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Badge } from "@/components/ui/badge";
 import {
   Dialog,
   DialogContent,
@@ -32,9 +24,13 @@ import { createVendorAndBranchAction } from "../lifecycle-actions";
 import {
   AUSTRALIAN_STATE_CODES,
   type AustralianStateCode,
-  type InitialAdminStatus,
 } from "@/lib/validation/admin-panel";
-import type { PlanOption } from "./vendors-table";
+
+export interface PlanOption {
+  code: string;
+  name: string;
+  vehicleLimit: number | null;
+}
 
 interface CreateVendorBranchModalProps {
   plans: PlanOption[];
@@ -47,21 +43,19 @@ export function CreateVendorBranchModal({ plans }: CreateVendorBranchModalProps)
   const [formError, setFormError] = useState<string | null>(null);
   const [, startTransition] = useTransition();
 
-  // Section 1: Vendor Details
+  // 1. Vendor Details
   const [vendorName, setVendorName] = useState("");
   const [billingEmail, setBillingEmail] = useState("");
   const [abn, setAbn] = useState("");
   const [phone, setPhone] = useState("");
-  const [orgStatus, setOrgStatus] = useState<InitialAdminStatus>("approved");
 
-  // Section 2: First Branch Details
+  // 2. First Branch Details
   const [branchName, setBranchName] = useState("");
   const [branchCity, setBranchCity] = useState("");
   const [branchState, setBranchState] = useState<AustralianStateCode>("NSW");
   const [branchAddress, setBranchAddress] = useState("");
-  const [branchStatus, setBranchStatus] = useState<InitialAdminStatus>("approved");
 
-  // Section 3: Plan Assignment (dynamic from public.plans)
+  // 3. Dynamic Plan Assignment from public.plans
   const [planCode, setPlanCode] = useState<string>(plans[0]?.code ?? "");
 
   const resetForm = () => {
@@ -69,12 +63,10 @@ export function CreateVendorBranchModal({ plans }: CreateVendorBranchModalProps)
     setBillingEmail("");
     setAbn("");
     setPhone("");
-    setOrgStatus("approved");
     setBranchName("");
     setBranchCity("");
     setBranchState("NSW");
     setBranchAddress("");
-    setBranchStatus("approved");
     setPlanCode(plans[0]?.code ?? "");
     setFormError(null);
   };
@@ -106,7 +98,7 @@ export function CreateVendorBranchModal({ plans }: CreateVendorBranchModalProps)
           billingEmail,
           abn,
           phone,
-          status: orgStatus,
+          status: "approved",
         },
         {
           name: branchName,
@@ -114,7 +106,7 @@ export function CreateVendorBranchModal({ plans }: CreateVendorBranchModalProps)
           state: branchState,
           address: branchAddress,
           phone,
-          status: branchStatus,
+          status: "approved",
         },
         planCode,
       );
@@ -142,21 +134,21 @@ export function CreateVendorBranchModal({ plans }: CreateVendorBranchModalProps)
       <Button
         type="button"
         onClick={() => handleOpenChange(true)}
-        data-testid="open-create-vendor-modal"
+        data-testid="open-create-vendor-branch-modal"
         className="bg-orange-600 hover:bg-orange-700 text-white shrink-0"
       >
         <Plus className="h-4 w-4 mr-1.5" />
-        Create New Vendor
+        Create Vendor &amp; Branch
       </Button>
 
       <Dialog open={open} onOpenChange={handleOpenChange}>
         <DialogContent className="sm:max-w-2xl max-h-[90vh] overflow-y-auto">
           <DialogHeader>
             <DialogTitle className="text-lg font-semibold text-foreground">
-              Create New Vendor, First Branch &amp; Plan
+              Create Vendor, First Branch &amp; Assign Plan
             </DialogTitle>
             <DialogDescription className="text-sm text-muted-foreground">
-              Onboard a vendor organization, create their first branch, and assign a manual/offline plan in one atomic transaction without Stripe checkout.
+              Create a new approved vendor organization, add their first approved branch, and assign an active subscription plan in a single transaction.
             </DialogDescription>
           </DialogHeader>
 
@@ -180,13 +172,13 @@ export function CreateVendorBranchModal({ plans }: CreateVendorBranchModalProps)
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div className="space-y-1">
                   <label
-                    htmlFor="admin-create-vendor-name"
+                    htmlFor="sub-create-vendor-name"
                     className="text-xs font-medium text-foreground"
                   >
                     Vendor / Business Name *
                   </label>
                   <input
-                    id="admin-create-vendor-name"
+                    id="sub-create-vendor-name"
                     type="text"
                     required
                     value={vendorName}
@@ -198,13 +190,13 @@ export function CreateVendorBranchModal({ plans }: CreateVendorBranchModalProps)
 
                 <div className="space-y-1">
                   <label
-                    htmlFor="admin-create-vendor-email"
+                    htmlFor="sub-create-vendor-email"
                     className="text-xs font-medium text-foreground"
                   >
                     Billing Email *
                   </label>
                   <input
-                    id="admin-create-vendor-email"
+                    id="sub-create-vendor-email"
                     type="email"
                     required
                     value={billingEmail}
@@ -216,13 +208,13 @@ export function CreateVendorBranchModal({ plans }: CreateVendorBranchModalProps)
 
                 <div className="space-y-1">
                   <label
-                    htmlFor="admin-create-vendor-abn"
+                    htmlFor="sub-create-vendor-abn"
                     className="text-xs font-medium text-foreground"
                   >
                     ABN (11 Digits) *
                   </label>
                   <input
-                    id="admin-create-vendor-abn"
+                    id="sub-create-vendor-abn"
                     type="text"
                     required
                     inputMode="numeric"
@@ -235,13 +227,13 @@ export function CreateVendorBranchModal({ plans }: CreateVendorBranchModalProps)
 
                 <div className="space-y-1">
                   <label
-                    htmlFor="admin-create-vendor-phone"
+                    htmlFor="sub-create-vendor-phone"
                     className="text-xs font-medium text-foreground"
                   >
                     Contact Phone (Optional)
                   </label>
                   <input
-                    id="admin-create-vendor-phone"
+                    id="sub-create-vendor-phone"
                     type="tel"
                     value={phone}
                     onChange={(e) => setPhone(e.target.value)}
@@ -250,45 +242,25 @@ export function CreateVendorBranchModal({ plans }: CreateVendorBranchModalProps)
                   />
                 </div>
               </div>
-
-              <div className="max-w-xs space-y-1">
-                <label className="text-xs font-medium text-foreground block">
-                  Initial Vendor Status
-                </label>
-                <Select
-                  value={orgStatus}
-                  onValueChange={(val) => {
-                    if (val === "approved" || val === "pending") setOrgStatus(val);
-                  }}
-                >
-                  <SelectTrigger aria-label="Initial vendor status" className="h-9 text-sm">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="approved">Approved (Active immediately)</SelectItem>
-                    <SelectItem value="pending">Pending Review</SelectItem>
-                  </SelectContent>
-                </Select>
-              </div>
             </fieldset>
 
             {/* 2. First Branch Details */}
             <fieldset className="rounded-xl border border-border bg-muted/20 p-4 space-y-3">
               <legend className="px-1.5 text-xs font-semibold uppercase tracking-wider text-muted-foreground inline-flex items-center gap-1.5">
                 <MapPin className="h-3.5 w-3.5 text-primary" />
-                2. First Branch Details
+                2. First Branch Details (Auto-Approved)
               </legend>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div className="space-y-1">
                   <label
-                    htmlFor="admin-create-branch-name"
+                    htmlFor="sub-create-branch-name"
                     className="text-xs font-medium text-foreground"
                   >
                     Branch Name *
                   </label>
                   <input
-                    id="admin-create-branch-name"
+                    id="sub-create-branch-name"
                     type="text"
                     required
                     value={branchName}
@@ -300,13 +272,13 @@ export function CreateVendorBranchModal({ plans }: CreateVendorBranchModalProps)
 
                 <div className="space-y-1">
                   <label
-                    htmlFor="admin-create-branch-city"
+                    htmlFor="sub-create-branch-city"
                     className="text-xs font-medium text-foreground"
                   >
                     City / Location *
                   </label>
                   <input
-                    id="admin-create-branch-city"
+                    id="sub-create-branch-city"
                     type="text"
                     required
                     value={branchCity}
@@ -345,99 +317,62 @@ export function CreateVendorBranchModal({ plans }: CreateVendorBranchModalProps)
                 </div>
 
                 <div className="space-y-1">
-                  <label className="text-xs font-medium text-foreground block">
-                    Initial Branch Status
-                  </label>
-                  <Select
-                    value={branchStatus}
-                    onValueChange={(val) => {
-                      if (val === "approved" || val === "pending") setBranchStatus(val);
-                    }}
+                  <label
+                    htmlFor="sub-create-branch-address"
+                    className="text-xs font-medium text-foreground"
                   >
-                    <SelectTrigger aria-label="Initial branch status" className="h-9 text-sm">
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="approved">Approved (Publicly visible)</SelectItem>
-                      <SelectItem value="pending">Pending (Hidden until approved)</SelectItem>
-                    </SelectContent>
-                  </Select>
+                    Physical Street Address *
+                  </label>
+                  <input
+                    id="sub-create-branch-address"
+                    type="text"
+                    required
+                    value={branchAddress}
+                    onChange={(e) => setBranchAddress(e.target.value)}
+                    placeholder="e.g. 241 O'Riordan St, Mascot NSW 2020"
+                    className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-primary/50"
+                  />
                 </div>
-              </div>
-
-              <div className="space-y-1">
-                <label
-                  htmlFor="admin-create-branch-address"
-                  className="text-xs font-medium text-foreground"
-                >
-                  Physical Street Address *
-                </label>
-                <input
-                  id="admin-create-branch-address"
-                  type="text"
-                  required
-                  value={branchAddress}
-                  onChange={(e) => setBranchAddress(e.target.value)}
-                  placeholder="e.g. 241 O'Riordan St, Mascot NSW 2020"
-                  className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-primary/50"
-                />
               </div>
             </fieldset>
 
-            {/* 3. Dynamic Plan Assignment (Manual / Offline) */}
+            {/* 3. Dynamic Plan Selection */}
             <fieldset className="rounded-xl border border-border bg-muted/20 p-4 space-y-3">
               <legend className="px-1.5 text-xs font-semibold uppercase tracking-wider text-muted-foreground inline-flex items-center gap-1.5">
                 <CreditCard className="h-3.5 w-3.5 text-primary" />
-                3. Subscription Plan Assignment
+                3. Subscription Plan
               </legend>
 
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                <div className="flex-1 space-y-1">
-                  <label className="text-xs font-medium text-foreground block">
-                    Select Plan (from public.plans) *
-                  </label>
-                  <Select
-                    value={planCode}
-                    onValueChange={(val) => {
-                      if (typeof val === "string") setPlanCode(val);
-                    }}
-                    disabled={plans.length === 0}
+              <div className="space-y-1 max-w-sm">
+                <label className="text-xs font-medium text-foreground block">
+                  Select Plan *
+                </label>
+                <Select
+                  value={planCode}
+                  onValueChange={(val) => {
+                    if (typeof val === "string") setPlanCode(val);
+                  }}
+                  disabled={plans.length === 0}
+                >
+                  <SelectTrigger
+                    aria-label="Select subscription plan for new branch"
+                    data-testid="create-vendor-plan-select"
+                    className="h-9 text-sm"
                   >
-                    <SelectTrigger
-                      aria-label="Select subscription plan for new branch"
-                      data-testid="create-vendor-plan-select"
-                      className="h-9 text-sm"
-                    >
-                      <SelectValue placeholder="Choose a plan..." />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {plans.map((plan) => (
-                        <SelectItem key={plan.code} value={plan.code}>
-                          {plan.name}
-                          {plan.vehicleLimit != null
-                            ? ` (${plan.vehicleLimit} vehicles)`
-                            : " (Unlimited vehicles)"}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                </div>
-
-                <div className="sm:pt-5">
-                  <Badge
-                    variant="outline"
-                    data-testid="manual-offline-indicator"
-                    className="bg-blue-50 text-blue-700 border-blue-200 px-2.5 py-1 text-xs font-semibold inline-flex items-center gap-1.5"
-                  >
-                    <ShieldCheck className="h-3.5 w-3.5" />
-                    Manual / Offline Payment
-                  </Badge>
-                </div>
+                    <SelectValue placeholder="Choose a plan..." />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {plans.map((plan) => (
+                      <SelectItem key={plan.code} value={plan.code}>
+                        {plan.name}
+                        {plan.vehicleLimit != null
+                          ? ` (${plan.vehicleLimit} vehicles)`
+                          : " (Unlimited vehicles)"}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
               </div>
-
-              <p className="text-xs text-muted-foreground">
-                Bypasses Stripe checkout. The assigned plan activates immediately on this branch and is recorded in <code className="text-[11px]">admin_action_logs</code>.
-              </p>
             </fieldset>
 
             <DialogFooter className="gap-2 pt-2">
@@ -452,11 +387,11 @@ export function CreateVendorBranchModal({ plans }: CreateVendorBranchModalProps)
               <Button
                 type="submit"
                 disabled={submitting || plans.length === 0}
-                data-testid="submit-create-vendor-btn"
+                data-testid="submit-create-vendor-branch-btn"
                 className="bg-orange-600 hover:bg-orange-700 text-white"
               >
                 {submitting && <Loader2 className="h-4 w-4 mr-1.5 animate-spin" />}
-                {submitting ? "Creating..." : "Create Vendor & Assign Plan"}
+                {submitting ? "Creating..." : "Create Vendor & Branch"}
               </Button>
             </DialogFooter>
           </form>
