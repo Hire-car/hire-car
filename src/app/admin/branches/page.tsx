@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { requireAdminRole } from "@/lib/security/auth";
 import { createAdminClient } from "@/lib/supabase/admin";
+import { safeUnstableCache } from "@/lib/cache/safe-cache";
 import { AdminBranchesTable } from "./branches-table";
 
 export const metadata = {
@@ -22,55 +23,69 @@ const VALID_BRANCH_FILTERS = new Set([
   "deleted",
 ]);
 
+const getCachedBranchesPageData = safeUnstableCache(
+  async (statusFilter: string) => {
+    const supabase = createAdminClient();
+
+    let branchesQuery = supabase
+      .from("branches")
+      .select(
+        `
+        id, name, city, state, phone, status, created_at,
+        organizations(id, name)
+      `,
+      )
+      .order("created_at", { ascending: false })
+      .limit(200);
+
+    if (statusFilter === "all") {
+      branchesQuery = branchesQuery.in("status", ["approved", "pending", "suspended", "rejected"]);
+    } else {
+      branchesQuery = branchesQuery.eq("status", statusFilter);
+    }
+
+    const [branchesRes, approvedRes, pendingRes, suspendedRes, rejectedRes] = await Promise.all([
+      branchesQuery,
+      supabase.from("branches").select("id", { count: "exact", head: true }).eq("status", "approved"),
+      supabase.from("branches").select("id", { count: "exact", head: true }).eq("status", "pending"),
+      supabase.from("branches").select("id", { count: "exact", head: true }).eq("status", "suspended"),
+      supabase.from("branches").select("id", { count: "exact", head: true }).eq("status", "rejected"),
+    ]);
+
+    if (branchesRes.error) {
+      throw new Error(`Failed to fetch branches: ${branchesRes.error.message}`);
+    }
+
+    const counts = {
+      approved: approvedRes.count ?? 0,
+      pending: pendingRes.count ?? 0,
+      suspended: suspendedRes.count ?? 0,
+      rejected: rejectedRes.count ?? 0,
+      total:
+        (approvedRes.count ?? 0) +
+        (pendingRes.count ?? 0) +
+        (suspendedRes.count ?? 0) +
+        (rejectedRes.count ?? 0),
+    };
+
+    return {
+      branches: branchesRes.data ?? [],
+      counts,
+    };
+  },
+  ["admin-branches-page-v1"],
+  { revalidate: 60, tags: ["admin-branches", "branches"] },
+);
+
 export default async function AdminBranchesPage({ searchParams }: AdminBranchesPageProps) {
   await requireAdminRole(["moderator", "finance", "super_admin"]);
   const params = searchParams ? await searchParams : {};
   const rawStatus = params?.status?.trim().toLowerCase() || "all";
   const statusFilter = VALID_BRANCH_FILTERS.has(rawStatus) ? rawStatus : "all";
-  const supabase = createAdminClient();
 
-  let branchesQuery = supabase
-    .from("branches")
-    .select(
-      `
-      id, name, city, state, phone, status, created_at,
-      organizations(id, name)
-    `,
-    )
-    .order("created_at", { ascending: false })
-    .limit(200);
+  const { branches, counts } = await getCachedBranchesPageData(statusFilter);
 
-  if (statusFilter === "all") {
-    branchesQuery = branchesQuery.in("status", ["approved", "pending", "suspended", "rejected"]);
-  } else {
-    branchesQuery = branchesQuery.eq("status", statusFilter);
-  }
-
-  const [branchesRes, approvedRes, pendingRes, suspendedRes, rejectedRes] = await Promise.all([
-    branchesQuery,
-    supabase.from("branches").select("id", { count: "exact", head: true }).eq("status", "approved"),
-    supabase.from("branches").select("id", { count: "exact", head: true }).eq("status", "pending"),
-    supabase.from("branches").select("id", { count: "exact", head: true }).eq("status", "suspended"),
-    supabase.from("branches").select("id", { count: "exact", head: true }).eq("status", "rejected"),
-  ]);
-
-  if (branchesRes.error) {
-    throw new Error(`Failed to fetch branches: ${branchesRes.error.message}`);
-  }
-
-  const counts = {
-    approved: approvedRes.count ?? 0,
-    pending: pendingRes.count ?? 0,
-    suspended: suspendedRes.count ?? 0,
-    rejected: rejectedRes.count ?? 0,
-    total:
-      (approvedRes.count ?? 0) +
-      (pendingRes.count ?? 0) +
-      (suspendedRes.count ?? 0) +
-      (rejectedRes.count ?? 0),
-  };
-
-  const tableData = (branchesRes.data ?? []).map((branch) => {
+  const tableData = branches.map((branch) => {
     const orgRaw = branch.organizations as unknown as
       | { name?: string | null }
       | Array<{ name?: string | null }>

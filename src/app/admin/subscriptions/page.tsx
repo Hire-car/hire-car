@@ -1,5 +1,6 @@
 import { requireOwnerOrSuperAdmin } from "@/lib/security/auth";
 import { createAdminClient } from "@/lib/supabase/admin";
+import { safeUnstableCache } from "@/lib/cache/safe-cache";
 import {
   CreateVendorBranchModal,
   type PlanOption,
@@ -56,75 +57,88 @@ async function safeQuery<T, F>(
   }
 }
 
+const getCachedSubscriptionsPageData = safeUnstableCache(
+  async () => {
+    const supabase = createAdminClient();
+
+    const [vendorsRes, plansRes, branchSubsRes] = await Promise.all([
+      safeQuery(
+        () =>
+          supabase
+            .from("organizations")
+            .select(
+              `
+              id, name, abn, billing_email, status, created_at,
+              branches(id, name, city, state, status),
+              subscriptions(plan_code, status)
+            `,
+            )
+            .order("created_at", { ascending: false })
+            .limit(200),
+        { data: null as RawVendor[] | null, error: { message: "vendors unavailable" } },
+      ),
+      safeQuery(
+        () =>
+          supabase
+            .from("plans")
+            .select("code, name, vehicle_limit")
+            .order("vehicle_limit", { ascending: true, nullsFirst: false }),
+        {
+          data: null as Array<{ code: string; name: string; vehicle_limit?: number | null }> | null,
+          error: null,
+        },
+      ),
+      safeQuery(
+        () =>
+          supabase
+            .from("branch_subscriptions")
+            .select("branch_id, plan_code, status")
+            .eq("status", "active"),
+        {
+          data: null as Array<{ branch_id: string; plan_code: string; status: string }> | null,
+          error: null,
+        },
+      ),
+    ]);
+
+    let rawVendors = (vendorsRes.data as unknown as RawVendor[]) ?? [];
+    if (vendorsRes.error) {
+      const fallbackVendors = await safeQuery(
+        () =>
+          supabase
+            .from("organizations")
+            .select("id, name, abn, billing_email, status, created_at, branches(id, name, city, state, status)")
+            .order("created_at", { ascending: false })
+            .limit(200),
+        { data: [] as RawVendor[], error: null },
+      );
+      rawVendors = (fallbackVendors.data as unknown as RawVendor[]) ?? [];
+    }
+
+    return {
+      rawVendors,
+      plans: plansRes.data ?? [],
+      branchSubs: !branchSubsRes.error ? (branchSubsRes.data ?? []) : [],
+    };
+  },
+  ["admin-subscriptions-page-v1"],
+  { revalidate: 60, tags: ["admin-subscriptions", "subscriptions", "branches"] },
+);
+
 export default async function AdminSubscriptionsPage() {
   await requireOwnerOrSuperAdmin("/admin?error=owner_only");
-  const supabase = createAdminClient();
 
-  const [vendorsRes, plansRes, branchSubsRes] = await Promise.all([
-    safeQuery(
-      () =>
-        supabase
-          .from("organizations")
-          .select(
-            `
-            id, name, abn, billing_email, status, created_at,
-            branches(id, name, city, state, status),
-            subscriptions(plan_code, status)
-          `,
-          )
-          .order("created_at", { ascending: false })
-          .limit(200),
-      { data: null as RawVendor[] | null, error: { message: "vendors unavailable" } },
-    ),
-    safeQuery(
-      () =>
-        supabase
-          .from("plans")
-          .select("code, name, vehicle_limit")
-          .order("vehicle_limit", { ascending: true, nullsFirst: false }),
-      {
-        data: null as Array<{ code: string; name: string; vehicle_limit?: number | null }> | null,
-        error: null,
-      },
-    ),
-    safeQuery(
-      () =>
-        supabase
-          .from("branch_subscriptions")
-          .select("branch_id, plan_code, status")
-          .eq("status", "active"),
-      {
-        data: null as Array<{ branch_id: string; plan_code: string; status: string }> | null,
-        error: null,
-      },
-    ),
-  ]);
+  const { rawVendors, plans: rawPlans, branchSubs } = await getCachedSubscriptionsPageData();
 
-  let rawVendors = (vendorsRes.data as unknown as RawVendor[]) ?? [];
-  if (vendorsRes.error) {
-    const fallbackVendors = await safeQuery(
-      () =>
-        supabase
-          .from("organizations")
-          .select("id, name, abn, billing_email, status, created_at, branches(id, name, city, state, status)")
-          .order("created_at", { ascending: false })
-          .limit(200),
-      { data: [] as RawVendor[], error: null },
-    );
-    rawVendors = (fallbackVendors.data as unknown as RawVendor[]) ?? [];
-  }
-
-  const plans: PlanOption[] = (plansRes.data ?? []).map((p) => ({
+  const plans: PlanOption[] = rawPlans.map((p) => ({
     code: p.code,
     name: p.name,
     vehicleLimit: p.vehicle_limit ?? null,
   }));
 
   const branchPlanMap = new Map<string, string>();
-  if (!branchSubsRes.error && branchSubsRes.data) {
-    for (const bs of branchSubsRes.data) {
-      branchPlanMap.set(bs.branch_id, bs.plan_code);
-    }
+  for (const bs of branchSubs) {
+    branchPlanMap.set(bs.branch_id, bs.plan_code);
   }
 
   const vendors: SubscriptionVendorRow[] = rawVendors.map((vendor) => {

@@ -1,6 +1,7 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
+import { safeRevalidateTag } from "@/lib/cache/safe-cache";
 import { requireAdminRole, requireOwnerOrSuperAdmin } from "@/lib/security/auth";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { invalidateVendorMetrics } from "@/lib/data/vendor";
@@ -287,6 +288,12 @@ function revalidatePlanPaths(organizationId: string) {
   revalidatePath("/vendor/vehicles");
   revalidatePath("/vendor/dashboard");
   revalidatePath("/vendor/branches");
+  safeRevalidateTag("admin-subscriptions");
+  safeRevalidateTag("admin-billing");
+  safeRevalidateTag("admin-vendors");
+  safeRevalidateTag("admin-branches");
+  safeRevalidateTag("subscriptions");
+  safeRevalidateTag("branches");
   try {
     invalidateVendorMetrics(organizationId);
   } catch {
@@ -790,6 +797,12 @@ export async function updateBranchStatusAction(
   revalidatePath("/admin/listings");
   revalidatePath("/admin");
   revalidatePath("/search");
+  safeRevalidateTag("admin-branches");
+  safeRevalidateTag("branches");
+  safeRevalidateTag("admin-vendors");
+  safeRevalidateTag("admin-listings");
+  safeRevalidateTag("admin-subscriptions");
+  safeRevalidateTag("vehicles");
 
   const verbMap: Record<BranchLifecycleStatus, string> = {
     approved: "approved",
@@ -908,6 +921,9 @@ export async function softDeleteVehicleAction(
   revalidatePath("/admin/vehicles");
   revalidatePath("/admin");
   revalidatePath("/search");
+  safeRevalidateTag("admin-listings");
+  safeRevalidateTag("vehicles");
+  safeRevalidateTag("public");
 
   return {
     success: true,
@@ -1033,6 +1049,9 @@ export async function updateVehicleStatusAction(
   revalidatePath("/admin/vehicles");
   revalidatePath("/admin");
   revalidatePath("/search");
+  safeRevalidateTag("admin-listings");
+  safeRevalidateTag("vehicles");
+  safeRevalidateTag("public");
 
   const verbMap: Record<Exclude<VehicleLifecycleStatus, "deleted">, string> = {
     approved: "approved",

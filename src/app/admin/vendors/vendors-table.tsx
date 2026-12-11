@@ -1,7 +1,7 @@
 "use client";
 
 /* eslint-disable @typescript-eslint/no-unused-vars */
-import { useState, useMemo } from "react";
+import { useState, useMemo, useDeferredValue } from "react";
 import Link from "next/link";
 import { DataTable, type DataTableColumn } from "@/components/data-table";
 import { Badge } from "@/components/ui/badge";
@@ -43,10 +43,11 @@ const statusBadgeVariant = (status: string) => {
 
 export function AdminVendorsTable({ data, statusFilter, moderateVendor }: AdminVendorsTableProps) {
   const [search, setSearch] = useState("");
+  const deferredSearch = useDeferredValue(search);
 
   const filteredData = useMemo(() => {
-    if (!search.trim()) return data;
-    const q = search.toLowerCase();
+    if (!deferredSearch.trim()) return data;
+    const q = deferredSearch.toLowerCase();
     return data.filter(
       (v) =>
         v.name.toLowerCase().includes(q) ||
@@ -55,7 +56,7 @@ export function AdminVendorsTable({ data, statusFilter, moderateVendor }: AdminV
         v.phone?.toLowerCase().includes(q) ||
         v.owner.toLowerCase().includes(q)
     );
-  }, [data, search]);
+  }, [data, deferredSearch]);
 
   const columns: DataTableColumn<Record<string, unknown>>[] = [
     {

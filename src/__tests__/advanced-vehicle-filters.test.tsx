@@ -1,8 +1,8 @@
 /**
  * @vitest-environment jsdom
  */
-import { describe, it, expect, vi } from "vitest";
-import { render, fireEvent } from "@testing-library/react";
+import { afterEach, describe, it, expect, vi } from "vitest";
+import { cleanup, render, fireEvent } from "@testing-library/react";
 import type { Vehicle } from "@/lib/types";
 import {
   computeFacetCounts,
@@ -14,6 +14,10 @@ import {
   type AdvancedSearchFilters,
 } from "@/lib/search/filter-engine";
 import { FilterSidebar } from "@/components/filter-sidebar";
+
+afterEach(() => {
+  cleanup();
+});
 
 const inventory: Vehicle[] = [
   {
@@ -354,9 +358,16 @@ describe("Feature 1 & 2.F — Advanced Vehicle Filter Engine & Service-Area Matc
     fireEvent.click(getByText("Clear All"));
     expect(onFilterChange).toHaveBeenCalledWith({});
 
-    // Min price slider clamps to maxPrice (500) so min never exceeds max
+    // Min price slider clamps to maxPrice (500) live during drag and commits once on release
     const minSlider = getByLabelText("Minimum daily price") as HTMLInputElement;
     fireEvent.change(minSlider, { target: { value: "900" } });
+    expect(Number(minSlider.value)).toBeLessThanOrEqual(500);
+    // Not committed yet on raw drag tick
+    expect(onFilterChange).toHaveBeenCalledTimes(1);
+
+    // Commits clamped filter on pointer release
+    fireEvent.pointerUp(minSlider);
+    expect(onFilterChange).toHaveBeenCalledTimes(2);
     const lastCall = onFilterChange.mock.calls[onFilterChange.mock.calls.length - 1][0];
     expect(lastCall.minPrice).toBeLessThanOrEqual(500);
   });

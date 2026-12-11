@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { requireAdminRole } from "@/lib/security/auth";
 import { createAdminClient } from "@/lib/supabase/admin";
+import { safeUnstableCache } from "@/lib/cache/safe-cache";
 import { Badge } from "@/components/ui/badge";
 import { resolveVehicleImage, type VehicleImageRecord } from "@/lib/image-utils";
 import { AdminListingsTable, type ListingRow } from "./listings-table";
@@ -13,70 +14,76 @@ interface AdminListingsPageProps {
   searchParams: Promise<{ status?: string; page?: string }>;
 }
 
+const getCachedListingsPageData = safeUnstableCache(
+  async (statusFilter: string, page: number, pageSize: number) => {
+    const supabase = createAdminClient();
+    const from = (page - 1) * pageSize;
+    const to = from + pageSize - 1;
+
+    let listingsQuery = supabase
+      .from("vehicles")
+      .select(
+        `
+        id, slug, title, make, model, year, category, fuel, transmission, seats,
+        price_per_day_aud, status, created_at, suspended_at,
+        organizations(id, name, slug, status),
+        branches(id, name, city, state, status),
+        vehicle_images(storage_path, approved, sort_order)
+      `,
+      )
+      .order("created_at", { ascending: false })
+      .range(from, to);
+
+    if (statusFilter === "all") {
+      listingsQuery = listingsQuery.in("status", ["approved", "pending", "suspended", "rejected"]);
+    } else {
+      listingsQuery = listingsQuery.eq("status", statusFilter);
+    }
+
+    const [listingsRes, pendingRes, approvedRes, suspendedRes, rejectedRes] = await Promise.all([
+      listingsQuery,
+      supabase.from("vehicles").select("id", { count: "exact", head: true }).eq("status", "pending"),
+      supabase.from("vehicles").select("id", { count: "exact", head: true }).eq("status", "approved"),
+      supabase.from("vehicles").select("id", { count: "exact", head: true }).eq("status", "suspended"),
+      supabase.from("vehicles").select("id", { count: "exact", head: true }).eq("status", "rejected"),
+    ]);
+
+    if (listingsRes.error) {
+      throw new Error(`Failed to fetch listings: ${listingsRes.error.message}`);
+    }
+
+    return {
+      listings: listingsRes.data ?? [],
+      counts: {
+        pending: pendingRes.count ?? 0,
+        approved: approvedRes.count ?? 0,
+        suspended: suspendedRes.count ?? 0,
+        rejected: rejectedRes.count ?? 0,
+        total:
+          (pendingRes.count ?? 0) +
+          (approvedRes.count ?? 0) +
+          (suspendedRes.count ?? 0) +
+          (rejectedRes.count ?? 0),
+      },
+    };
+  },
+  ["admin-listings-page-v1"],
+  { revalidate: 60, tags: ["admin-listings", "vehicles"] },
+);
+
 export default async function AdminListingsPage({ searchParams }: AdminListingsPageProps) {
   await requireAdminRole(["moderator", "super_admin"]);
   const params = await searchParams;
-  const supabase = createAdminClient();
 
   const statusFilter = params.status || "all";
   const page = Math.max(1, parseInt(params.page || "1", 10) || 1);
   const pageSize = 20;
-  const from = (page - 1) * pageSize;
-  const to = from + pageSize - 1;
 
-  let listingsQuery = supabase
-    .from("vehicles")
-    .select(
-      `
-      id, slug, title, make, model, year, category, fuel, transmission, seats,
-      price_per_day_aud, status, created_at, suspended_at,
-      organizations(id, name, slug, status),
-      branches(id, name, city, state, status),
-      vehicle_images(storage_path, approved, sort_order)
-    `,
-    )
-    .order("created_at", { ascending: false })
-    .range(from, to);
-
-  if (statusFilter === "all") {
-    listingsQuery = listingsQuery.in("status", ["approved", "pending", "suspended", "rejected"]);
-  } else {
-    listingsQuery = listingsQuery.eq("status", statusFilter);
-  }
-
-  const [
-    listingsRes,
-    pendingRes,
-    approvedRes,
-    suspendedRes,
-    rejectedRes,
-  ] = await Promise.all([
-    listingsQuery,
-    supabase.from("vehicles").select("id", { count: "exact", head: true }).eq("status", "pending"),
-    supabase.from("vehicles").select("id", { count: "exact", head: true }).eq("status", "approved"),
-    supabase.from("vehicles").select("id", { count: "exact", head: true }).eq("status", "suspended"),
-    supabase.from("vehicles").select("id", { count: "exact", head: true }).eq("status", "rejected"),
-  ]);
-
-  if (listingsRes.error) {
-    throw new Error(`Failed to fetch listings: ${listingsRes.error.message}`);
-  }
-
-  const counts = {
-    pending: pendingRes.count ?? 0,
-    approved: approvedRes.count ?? 0,
-    suspended: suspendedRes.count ?? 0,
-    rejected: rejectedRes.count ?? 0,
-    total:
-      (pendingRes.count ?? 0) +
-      (approvedRes.count ?? 0) +
-      (suspendedRes.count ?? 0) +
-      (rejectedRes.count ?? 0),
-  };
+  const { listings, counts } = await getCachedListingsPageData(statusFilter, page, pageSize);
 
   const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL ?? "";
 
-  const tableData: ListingRow[] = (listingsRes.data ?? []).map((listing) => {
+  const tableData: ListingRow[] = listings.map((listing) => {
     const org = (listing.organizations as unknown as {
       id: string;
       name: string;

@@ -8,7 +8,7 @@ import { TrustSignals } from "@/components/trust-signals";
 import { HowItWorks } from "@/components/how-it-works";
 import { TestimonialCard } from "@/components/testimonial-card";
 import { SiteFooter } from "@/components/site-footer";
-import { getActiveFeaturedVehicles, getApprovedTestimonials, getMarketplaceStats, getCachedHomepageCityStats } from "@/lib/data/featured";
+import { FEATURED_VEHICLES_LIMIT, getActiveFeaturedVehicles, getApprovedTestimonials, getMarketplaceStats, getCachedHomepageCityStats } from "@/lib/data/featured";
 import { searchVehicles } from "@/lib/search/typesense";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { MotionScroll } from "@/components/motion-scroll";
@@ -70,13 +70,23 @@ export default async function Home() {
     getCachedHomepageCityStats(),
   ]);
 
-  let featuredVehicles = featuredFromDb.slice(0, 6);
-  if (featuredVehicles.length === 0) {
+  let featuredVehicles = featuredFromDb.slice(0, FEATURED_VEHICLES_LIMIT);
+  if (featuredVehicles.length < FEATURED_VEHICLES_LIMIT) {
     try {
-      const { vehicles: searchFallback } = await searchVehicles("", {}, { page: 1, perPage: 6 });
-      featuredVehicles = searchFallback.slice(0, 6);
+      const { vehicles: searchFallback } = await searchVehicles("", {}, {
+        page: 1,
+        perPage: FEATURED_VEHICLES_LIMIT,
+        includeFacets: false,
+      });
+      const existingIds = new Set(featuredVehicles.map((v) => v.id));
+      for (const candidate of searchFallback) {
+        if (existingIds.has(candidate.id)) continue;
+        existingIds.add(candidate.id);
+        featuredVehicles = [...featuredVehicles, candidate];
+        if (featuredVehicles.length >= FEATURED_VEHICLES_LIMIT) break;
+      }
     } catch {
-      featuredVehicles = [];
+      // Retain whatever approved featured/backfill vehicles already resolved
     }
   }
 
@@ -218,7 +228,7 @@ export default async function Home() {
 
             <MotionScroll variant="stagger-container" className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
               {featuredVehicles.map((vehicle) => (
-                <MotionScroll key={vehicle.id} variant="stagger-item">
+                <MotionScroll key={vehicle.id} variant="stagger-item" className="h-full">
                   <VehicleCard vehicle={vehicle} variant="featured" priority={false} />
                 </MotionScroll>
               ))}

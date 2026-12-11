@@ -44,4 +44,49 @@ Every vehicle photograph across the entire platform must ALWAYS be displayed com
   - `resize=cover` in Supabase transformation URLs (forces server-side cropping).
   - Hover zoom scaling (`group-hover:scale-*`) on contained vehicle images (creates optical edge clipping).
 - **Exceptions**: Vendor logos and circular avatars (`rounded-full`) may use `object-cover`.
-- **Regression Protection**: Enforced statically and dynamically via `src/__tests__/vehicle-image-full-display.test.tsx` and `src/__tests__/marketplace-visibility-and-indexing.test.tsx`.
+- **Regression Protection**: Enforced statically and dynamically via `src/__tests__/vehicle-image-full-display.test.tsx`, `src/__tests__/marketplace-visibility-and-indexing.test.tsx`, and `src/__tests__/ui-typography-pricing-leads-qa.test.tsx`.
+
+## UI Typography, Detail Pricing & Admin Leads Standards
+
+- **Consistent Vehicle Title Scale**:
+  - Public detail H1 (`src/app/(public)/cars/[slug]/page.tsx`) uses `text-xl sm:text-2xl font-bold tracking-tight leading-snug` so headings remain scannable and balanced across desktop and mobile viewports.
+  - Marketplace cards (`src/components/vehicle-card.tsx` across `default`, `grid`, `featured`, `list`, and `compact`) and vendor fleet rows (`src/app/vendor/vehicles/page.tsx`) use a uniform `text-sm sm:text-base font-bold` heading scale.
+- **Detail-Page Single-Line Pricing (`src/components/vehicle-detail-pricing.tsx`)**:
+  - Daily rate sits on the left and Weekly rate sits on the right inside a responsive 2-column horizontal bar (`grid-cols-2 items-center`), keeping offer strikethrough/savings badges consistent with listing cards.
+  - When `weekly_rate_aud` is missing (`null` or `<= 0`), an inline `Weekly — Not provided` placeholder renders directly in the right column without stacking or fabricating `7 × daily`.
+- **Admin Leads Full Detail Drawer (`src/app/admin/leads/lead-detail-dialog.tsx`)**:
+  - Clicking a customer name or the **Details** action on `/admin/leads` opens a read-only `Dialog` displaying customer contact (plus verified phone badge), vehicle & rate snapshot, pickup location, return/drop-off location (defaulting to same as pickup when no separate drop-off field is present), start/end dates + trip duration, full customer message, lead source, primary vendor, `lead_vendor_assignments`, and `lead_shares` without altering vendor-scoped RLS isolation.
+
+## UI Changelog
+- **2026-12-11 (Targeted Typography, Detail Pricing, Full-Fit Image & Admin Leads Fix)**:
+  - Wrapped base `h1`–`h6` typography rules inside `@layer base` in `src/app/globals.css` so Tailwind `text-*` utilities cleanly control heading scales without `!important` hacks.
+  - Standardized vehicle title typography across `cars/[slug]`, `VehicleCard` (`default`, `list`, `compact`), and `vendor/vehicles`.
+  - Extracted `VehicleDetailPricing` to place Daily and Weekly pricing (or inline `Weekly — Not provided`) on one responsive horizontal row on `/cars/[slug]`.
+  - Enforced `bg-white` + `object-contain` frames on `ImageGallery` thumbnails, `vendor/vehicles/vehicle-form.tsx` upload previews, and newly added `"Your Fleet"` thumbnails in `src/app/vendor/vehicles/page.tsx`.
+  - Expanded `/admin/leads` query (`phone_verified`, rate snapshots, `lead_vendor_assignments`) and added `LeadDetailDialog` + `Pickup & Dates` summary column in `AdminLeadsTable`.
+
+## Performance Optimization
+
+### Root Causes Addressed
+1. **Duplicate Admin Auth DB Waterfalls (`src/lib/security/auth.ts`)**: `AdminLayout` (`requireAdmin()` + `getUserAdminRole()`) and child page guards (`requireAdminRole()`, `requireOwnerOrSuperAdmin()`) previously triggered up to `3–4` sequential uncached `admin_roles` lookups per admin page navigation. Now a single per-request React `cache()` helper (`getCachedAdminRoleRecord(userId)`) fetches the active role row once and serves every role/access check in memory.
+2. **Sequential Admin Page Waterfalls & Over-Fetching**:
+   - `/admin/vendors` (`src/app/admin/vendors/page.tsx`) previously ran its `organizations` query *before* `Promise.all([4 counts])` and hydrated full `branches(id, name, city, status)` arrays plus unused `website`/`address` columns just to compute `branches.length`. It now fetches `branches(count)` and runs the list query + 4 count queries in one parallel `Promise.all`.
+   - `/admin/vendors`, `/admin/branches`, `/admin/listings`, `/admin/subscriptions`, and `/admin/billing` now use `safeUnstableCache` (`src/lib/cache/safe-cache.ts`, `revalidate: 60`) with tagged invalidation (`admin-vendors`, `admin-branches`, `admin-listings`, `admin-subscriptions`, `admin-billing`) invoked on mutations in `src/app/admin/actions.ts` and `src/app/admin/lifecycle-actions.ts`.
+   - Admin search inputs (`vendors-table.tsx`, `branches-table.tsx`) use `useDeferredValue` to keep keystrokes responsive on large tables.
+3. **Public Storefront & Search Waterfalls**:
+   - `/vendors/[slug]` (`src/app/(public)/vendors/[slug]/page.tsx`) deduplicates its organization lookup across `generateMetadata` and the page via React `cache()` (`getCachedApprovedOrg`) and parallelizes `vehicleCount`, `reviews`, and `getVendorVehicles(org.id)` inside `Promise.all`.
+   - `/search` (`filter-sidebar.tsx` + `search-client.tsx`) decouples live slider drag updates from committed filter/API fetches with commit-on-release + `280ms` debounce, `startTransition` + `router.replace`, and `AbortController` request cancellation.
+4. **Composite Database Indexes (`supabase/migrations/20261211170000_performance_indexes.sql`)**:
+   - Added idempotent `(status, created_at DESC)` and sort/join indexes across `organizations`, `branches`, `vehicles`, `leads`, `subscriptions`, and `branch_subscriptions`.
+
+- **Public Homepage Featured Vehicles (`src/lib/data/featured.ts`, `src/app/page.tsx`)**:
+  - `FEATURED_VEHICLES_LIMIT` is `8` so the `grid-cols-1 sm:grid-cols-2 lg:grid-cols-4` layout fills two balanced rows (`4 + 4`) at desktop (`2×4` tablet, `1×8` mobile).
+  - `fetchHomepageFeaturedVehicles` (`revalidate = 3600`, tags `featured`, `vehicles`, `public`) returns active `featured_placements` first and backfills remaining slots up to `8` from remaining triple-gated approved vehicles (`vehicle.status = 'approved'`, `branch.status = 'approved'`, `organization.status = 'approved'`, `is_deleted != true`) ordered by rating and recency, degrading gracefully when fewer than 8 vehicles exist.
+
+### Performance Changelog
+- **2026-12-11 (Homepage 4×2 Featured Vehicles Grid Fix)**:
+  - Increased homepage featured vehicle limit from `6` to `8` (`FEATURED_VEHICLES_LIMIT`) with triple-gated approved backfill (`src/lib/data/featured.ts`, `src/app/page.tsx`) and `h-full` card alignment.
+- **2026-12-11 (Site-Wide Query, Cache, Auth & Index Optimization)**:
+  - Deduplicated per-request `admin_roles` lookups in `src/lib/security/auth.ts`.
+  - Parallelized and slimmed `/admin/vendors`, added `safeUnstableCache` (`60s` + tag invalidations) across admin lists, and deferred client table search filtering.
+  - Parallelized `/vendors/[slug]` storefront queries and added `supabase/migrations/20261211170000_performance_indexes.sql`.

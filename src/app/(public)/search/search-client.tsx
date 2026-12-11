@@ -1,7 +1,7 @@
 "use client";
 
 /* eslint-disable react-hooks/set-state-in-effect */
-import { useState, useEffect, useCallback, useRef, useMemo } from "react";
+import { startTransition, useState, useEffect, useCallback, useRef, useMemo } from "react";
 import { useSearchParams, useRouter } from "next/navigation";
 import Link from "next/link";
 import { VehicleCard } from "@/components/vehicle-card";
@@ -90,6 +90,7 @@ export function SearchClient({
   const resultsTopRef = useRef<HTMLDivElement>(null);
   const lastAppliedUrlKey = useRef<string>(searchParams.toString());
   const isFirstFetchEffect = useRef(true);
+  const activeFetchControllerRef = useRef<AbortController | null>(null);
 
   const [isLoading, setIsLoading] = useState(false);
   const [vehicles, setVehicles] = useState<Vehicle[]>(initialVehicles);
@@ -116,6 +117,10 @@ export function SearchClient({
       currentSort: SortOption,
       currentQ: string,
     ) => {
+      activeFetchControllerRef.current?.abort();
+      const controller = new AbortController();
+      activeFetchControllerRef.current = controller;
+
       setIsLoading(true);
       setError(null);
       try {
@@ -133,22 +138,40 @@ export function SearchClient({
         });
         params.set("page", String(currentPage));
 
-        const res = await fetch(`/api/search?${params.toString()}`);
+        const res = await fetch(`/api/search?${params.toString()}`, {
+          signal: controller.signal,
+        });
         if (!res.ok) throw new Error("Search failed");
         const data = await res.json();
+        if (controller.signal.aborted) return;
         setVehicles(data.vehicles ?? []);
         setTotal(data.total ?? 0);
         if (data.facetCounts) setFacetCounts(data.facetCounts);
-      } catch {
+      } catch (err) {
+        if (
+          controller.signal.aborted ||
+          (err instanceof DOMException && err.name === "AbortError") ||
+          (typeof err === "object" && err !== null && (err as { name?: string }).name === "AbortError")
+        ) {
+          return;
+        }
         setError("Something went wrong loading vehicles. Please try again.");
         setVehicles([]);
         setTotal(0);
       } finally {
-        setIsLoading(false);
+        if (activeFetchControllerRef.current === controller) {
+          setIsLoading(false);
+        }
       }
     },
     [],
   );
+
+  useEffect(() => {
+    return () => {
+      activeFetchControllerRef.current?.abort();
+    };
+  }, []);
 
   // Sync filters state only when URL searchParams actually change (avoids redundant initial fetch after SSR)
   useEffect(() => {
@@ -178,7 +201,12 @@ export function SearchClient({
         q: queryText || undefined,
       });
       const qs = params.toString();
-      router.push(qs ? `/search?${qs}` : "/search", { scroll: false });
+      if (qs === lastAppliedUrlKey.current) return;
+      lastAppliedUrlKey.current = qs;
+
+      startTransition(() => {
+        router.replace(qs ? `/search?${qs}` : "/search", { scroll: false });
+      });
     },
     [router, queryText],
   );

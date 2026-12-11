@@ -130,7 +130,7 @@ export function ImageGallery({ images, vehicleId }: { images: GalleryImage[], ve
                 onClick={() => setCurrentIndex(index)}
                 aria-label={`View image ${index + 1} of ${images.length}`}
                 aria-current={index === currentIndex}
-                className={`relative h-20 w-32 flex-shrink-0 overflow-hidden rounded-lg border-2 transition-all bg-slate-100 flex items-center justify-center ${
+                className={`relative h-20 w-32 flex-shrink-0 overflow-hidden rounded-lg border-2 transition-all bg-white flex items-center justify-center ${
                   index === currentIndex ? "border-[#FF5F00] opacity-100 shadow-sm" : "border-slate-200 opacity-60 hover:opacity-100"
                 }`}
               >
