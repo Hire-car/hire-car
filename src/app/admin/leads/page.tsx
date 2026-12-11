@@ -4,7 +4,7 @@ import { AdminLeadsTable } from "./leads-table";
 import { WhatsAppLeadsTable } from "./whatsapp-leads-table";
 import {
   getEligibleVendorsForSharing,
-  type LeadShareHistoryRecord,
+  getAllLeadSharingHistory,
 } from "@/lib/leads/lead-sharing";
 
 export const metadata = {
@@ -20,7 +20,7 @@ export default async function AdminLeadsPage() {
     { data: leads, count: totalLeads, error },
     { data: waLeads, count: totalWaLeads, error: waError },
     eligibleVendors,
-    { data: leadSharesData, error: sharesError },
+    initialSharesByLeadId,
   ] = await Promise.all([
     supabase
       .from("leads")
@@ -43,24 +43,7 @@ export default async function AdminLeadsPage() {
       .order("created_at", { ascending: false })
       .limit(100),
     getEligibleVendorsForSharing(),
-    supabase
-      .from("lead_shares")
-      .select(
-        `
-        id,
-        lead_id,
-        source_organization_id,
-        recipient_organization_id,
-        shared_by_user_id,
-        shared_at,
-        status,
-        notes,
-        recipient:organizations!lead_shares_recipient_organization_id_fkey(id, name, billing_email, phone),
-        admin_profile:profiles!lead_shares_shared_by_user_id_fkey(id, full_name, email)
-      `,
-      )
-      .order("shared_at", { ascending: false })
-      .limit(500),
+    getAllLeadSharingHistory(500),
   ]);
 
   if (error) {
@@ -69,48 +52,6 @@ export default async function AdminLeadsPage() {
 
   if (waError) {
     console.error("Failed to fetch WhatsApp leads:", waError.message);
-  }
-
-  if (sharesError && !sharesError.message.includes("lead_shares")) {
-    console.error("Failed to fetch lead shares:", sharesError.message);
-  }
-
-  const initialSharesByLeadId: Record<string, LeadShareHistoryRecord[]> = {};
-  for (const row of leadSharesData ?? []) {
-    const recipient = row.recipient as unknown as {
-      id: string;
-      name: string;
-      billing_email?: string | null;
-      phone?: string | null;
-    } | null;
-    const adminProfile = row.admin_profile as unknown as {
-      id: string;
-      full_name?: string | null;
-      email?: string | null;
-    } | null;
-
-    const contactParts = [recipient?.billing_email, recipient?.phone].filter(Boolean);
-    const record: LeadShareHistoryRecord = {
-      id: row.id,
-      leadId: row.lead_id,
-      sourceOrganizationId: row.source_organization_id ?? null,
-      recipientOrganizationId: row.recipient_organization_id,
-      vendorName: recipient?.name ?? "Unknown Vendor",
-      vendorContact: contactParts.join(" · ") || "Not provided",
-      sharedByUserId: row.shared_by_user_id,
-      sharedByName:
-        adminProfile?.full_name?.trim() ||
-        adminProfile?.email?.trim() ||
-        "Platform Admin",
-      sharedAt: row.shared_at,
-      status: row.status as LeadShareHistoryRecord["status"],
-      notes: row.notes ?? null,
-    };
-
-    if (!initialSharesByLeadId[row.lead_id]) {
-      initialSharesByLeadId[row.lead_id] = [];
-    }
-    initialSharesByLeadId[row.lead_id].push(record);
   }
 
   const tableData = (leads ?? []).map((lead) => ({

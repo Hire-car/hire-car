@@ -6,6 +6,7 @@ import {
   updateTag as nextUpdateTag,
 } from "next/cache";
 import { createAdminClient } from "@/lib/supabase/admin";
+import { getAdminSharedLeadsForOrganizations } from "@/lib/leads/lead-sharing";
 
 export type VendorContext = {
   setupError?: string;
@@ -336,35 +337,25 @@ export async function getOrganizationLeads(
   const { status, source = "all", limit = 50, offset = 0 } = options;
 
   // Retrieve leads assigned via location matching AND leads explicitly shared by admin
-  const [assignmentsRes, sharesRes] = await Promise.all([
+  const [assignmentsRes, shareMap] = await Promise.all([
     supabase
       .from("lead_vendor_assignments")
       .select("lead_id, status")
       .eq("organization_id", organizationId),
-    supabase
-      .from("lead_shares")
-      .select("lead_id, status, shared_at")
-      .eq("recipient_organization_id", organizationId)
-      .neq("status", "revoked"),
+    getAdminSharedLeadsForOrganizations([organizationId]),
   ]);
 
   const assignments = assignmentsRes.data ?? [];
-  const shares = sharesRes.error ? [] : sharesRes.data ?? [];
 
   const assignmentStatusMap = new Map<string, string>();
   for (const a of assignments) {
     assignmentStatusMap.set(a.lead_id, a.status);
   }
 
-  const shareMap = new Map<string, { status: string; sharedAt: string }>();
-  for (const s of shares) {
-    shareMap.set(s.lead_id, { status: s.status, sharedAt: s.shared_at });
-  }
-
   const extraLeadIds = Array.from(
     new Set([
       ...assignments.map((a) => a.lead_id),
-      ...shares.map((s) => s.lead_id),
+      ...Array.from(shareMap.keys()),
     ]),
   );
 

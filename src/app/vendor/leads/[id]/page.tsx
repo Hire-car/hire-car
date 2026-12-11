@@ -1,5 +1,6 @@
 import { requireUser } from "@/lib/security/auth";
 import { createAdminClient } from "@/lib/supabase/admin";
+import { getAdminSharedLeadsForOrganizations } from "@/lib/leads/lead-sharing";
 import { ChatInterface } from "@/components/chat-interface";
 import { notFound } from "next/navigation";
 import Link from "next/link";
@@ -46,19 +47,16 @@ export default async function VendorChatRoomPage({
   let assignmentStatus: string | null = null;
   let isSharedByAdmin = false;
 
-  const [{ data: assignments }, { data: activeShares }] = await Promise.all([
+  const [{ data: assignments }, adminShareMap] = await Promise.all([
     supabase
       .from("lead_vendor_assignments")
       .select("organization_id, status")
       .eq("lead_id", lead.id)
       .in("organization_id", userOrgIds),
-    supabase
-      .from("lead_shares")
-      .select("id, recipient_organization_id, status")
-      .eq("lead_id", lead.id)
-      .in("recipient_organization_id", userOrgIds)
-      .neq("status", "revoked"),
+    getAdminSharedLeadsForOrganizations(userOrgIds, lead.id),
   ]);
+
+  const activeShare = adminShareMap.get(lead.id);
 
   if (lead.vendor_id && userOrgIds.includes(lead.vendor_id)) {
     authorizedOrgId = lead.vendor_id;
@@ -66,18 +64,31 @@ export default async function VendorChatRoomPage({
     if (primaryAssignment) {
       assignmentStatus = primaryAssignment.status;
     }
-  } else if (activeShares && activeShares.length > 0) {
-    authorizedOrgId = activeShares[0].recipient_organization_id;
+  } else if (activeShare) {
+    authorizedOrgId = activeShare.organizationId;
     isSharedByAdmin = true;
     const matchingAssign = assignments?.find((a) => a.organization_id === authorizedOrgId);
-    assignmentStatus = matchingAssign?.status ?? (activeShares[0].status === "shared" || activeShares[0].status === "viewed" ? "new" : activeShares[0].status);
+    assignmentStatus =
+      matchingAssign?.status ??
+      (activeShare.status === "shared" || activeShare.status === "viewed"
+        ? "new"
+        : activeShare.status);
 
-    // Record first view timestamp/status on this recipient's share record without mutating the original lead
-    if (activeShares[0].status === "shared") {
-      await supabase
-        .from("lead_shares")
-        .update({ status: "viewed", updated_at: new Date().toISOString() })
-        .eq("id", activeShares[0].id);
+    // Record first view status on this recipient's share/assignment record without mutating the original lead
+    if (activeShare.status === "shared") {
+      if (activeShare.shareId) {
+        await supabase
+          .from("lead_shares")
+          .update({ status: "viewed", updated_at: new Date().toISOString() })
+          .eq("id", activeShare.shareId);
+      }
+      if (matchingAssign && matchingAssign.status === "new") {
+        await supabase
+          .from("lead_vendor_assignments")
+          .update({ status: "viewed" })
+          .eq("lead_id", lead.id)
+          .eq("organization_id", authorizedOrgId);
+      }
     }
   } else if (assignments && assignments.length > 0) {
     authorizedOrgId = assignments[0].organization_id;

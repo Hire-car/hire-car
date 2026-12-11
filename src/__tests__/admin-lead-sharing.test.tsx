@@ -87,13 +87,17 @@ function createMockSupabase() {
             code: "42P01",
             message: 'relation "public.lead_shares" does not exist',
           };
+          const errPromise = Promise.resolve({ data: null, error: missingErr });
+          const missingChain: Record<string, unknown> = {
+            eq: () => missingChain,
+            neq: () => missingChain,
+            in: () => missingChain,
+            order: () => missingChain,
+            limit: () => missingChain,
+            then: errPromise.then.bind(errPromise),
+          };
           return {
-            select: () => ({
-              eq: () => ({
-                neq: () => Promise.resolve({ data: null, error: missingErr }),
-                order: () => Promise.resolve({ data: null, error: missingErr }),
-              }),
-            }),
+            select: () => missingChain,
             insert: () => ({
               select: () => ({
                 single: async () => ({ data: null, error: missingErr }),
@@ -158,7 +162,45 @@ function createMockSupabase() {
       }
 
       if (table === "lead_vendor_assignments") {
+        const makeFilterChain = (rows: Array<Record<string, unknown>>) => {
+          let current = [...rows];
+          const chain: Record<string, unknown> = {
+            eq: (col: string, val: unknown) => {
+              current = current.filter((r) => r[col] === val);
+              return chain;
+            },
+            in: (col: string, vals: unknown[]) => {
+              current = current.filter((r) => vals.includes(r[col]));
+              return chain;
+            },
+            then: (resolve: (v: unknown) => void) => resolve({ data: current, error: null }),
+          };
+          return chain;
+        };
+
         return {
+          select: () => makeFilterChain(dbState.lead_vendor_assignments),
+          insert: (row: Record<string, unknown>) => ({
+            select: () => ({
+              single: async () => {
+                const duplicate = dbState.lead_vendor_assignments.find(
+                  (a) =>
+                    a.lead_id === row.lead_id &&
+                    a.organization_id === row.organization_id,
+                );
+                if (duplicate) {
+                  return { data: null, error: { code: "23505", message: "duplicate key" } };
+                }
+                const created = {
+                  id: `assign-${dbState.lead_vendor_assignments.length + 1}`,
+                  assigned_at: row.assigned_at ?? new Date().toISOString(),
+                  ...row,
+                };
+                dbState.lead_vendor_assignments.push(created);
+                return { data: { id: created.id }, error: null };
+              },
+            }),
+          }),
           upsert: async (row: Record<string, unknown>) => {
             const idx = dbState.lead_vendor_assignments.findIndex(
               (a) =>
@@ -171,10 +213,30 @@ function createMockSupabase() {
                 ...row,
               };
             } else {
-              dbState.lead_vendor_assignments.push(row);
+              dbState.lead_vendor_assignments.push({
+                id: `assign-${dbState.lead_vendor_assignments.length + 1}`,
+                assigned_at: new Date().toISOString(),
+                ...row,
+              });
             }
             return { error: null };
           },
+        };
+      }
+
+      if (table === "profiles") {
+        return {
+          select: () => ({
+            in: (_col: string, ids: string[]) =>
+              Promise.resolve({
+                data: ids.map((id) => ({
+                  id,
+                  full_name: id === ADMIN_ID ? "Super Admin" : "Platform User",
+                  email: id === ADMIN_ID ? "admin@hirecar.com.au" : "user@example.com",
+                })),
+                error: null,
+              }),
+          }),
         };
       }
 
@@ -188,10 +250,43 @@ function createMockSupabase() {
       }
 
       if (table === "audit_logs") {
+        const makeAuditChain = (rows: Array<Record<string, unknown>>) => {
+          let current = [...rows];
+          const chain: Record<string, unknown> = {
+            eq: (col: string, val: unknown) => {
+              current = current.filter((r) => r[col] === val);
+              return chain;
+            },
+            in: (col: string, vals: unknown[]) => {
+              current = current.filter((r) => vals.includes(r[col]));
+              return chain;
+            },
+            order: () => chain,
+            limit: (n: number) => {
+              current = current.slice(0, n);
+              return chain;
+            },
+            then: (resolve: (v: unknown) => void) => resolve({ data: current, error: null }),
+          };
+          return chain;
+        };
+
         return {
+          select: () => makeAuditChain(dbState.audit_logs),
           insert: (row: Record<string, unknown>) => {
-            dbState.audit_logs.push(row);
-            return Promise.resolve({ error: null });
+            const created = {
+              id: `audit-${dbState.audit_logs.length + 1}`,
+              created_at: new Date().toISOString(),
+              ...row,
+            };
+            dbState.audit_logs.push(created);
+            const result = Promise.resolve({ data: { id: created.id }, error: null });
+            return {
+              then: result.then.bind(result),
+              select: () => ({
+                single: async () => ({ data: { id: created.id }, error: null }),
+              }),
+            };
           },
         };
       }
@@ -220,6 +315,8 @@ vi.mock("@/lib/supabase/admin", () => ({
 import {
   shareLeadWithVendorsCore,
   getLeadSharingHistory,
+  getAllLeadSharingHistory,
+  getAdminSharedLeadsForOrganizations,
 } from "@/lib/leads/lead-sharing";
 import { POST as shareLeadPostRoute, GET as shareLeadGetRoute } from "@/app/api/admin/leads/[id]/share/route";
 import { AdminLeadsTable } from "@/app/admin/leads/leads-table";
@@ -462,17 +559,64 @@ describe("Feature 4 — Admin Lead Sharing, History & Security", () => {
     expect(getByText("Confirm & Share Lead")).toBeTruthy();
   });
 
-  it("reports an explicit schema dependency error (never fakes persistence) when public.lead_shares is missing", async () => {
+  it("supports complete persistent lead sharing, history, duplicate prevention, and vendor isolation on the existing schema (without public.lead_shares)", async () => {
     dbState.simulateMissingLeadSharesTable = true;
-    await expect(
-      shareLeadWithVendorsCore({
-        leadId: LEAD_ID,
-        recipientOrganizationIds: [VENDOR_B_ID],
-        adminUserId: ADMIN_ID,
-      }),
-    ).rejects.toThrow(/public\.lead_shares/i);
-    expect(dbState.lead_shares).toHaveLength(0);
-    expect(dbState.lead_vendor_assignments).toHaveLength(0);
-    expect(sendLeadAlertMock).not.toHaveBeenCalled();
+
+    const res = await shareLeadWithVendorsCore({
+      leadId: LEAD_ID,
+      recipientOrganizationIds: [VENDOR_B_ID, PRIMARY_ORG_ID, SUSPENDED_ORG_ID],
+      adminUserId: ADMIN_ID,
+      adminEmail: "admin@hirecar.com.au",
+      notes: "Shared via existing schema tables",
+    });
+
+    expect(res.shared).toHaveLength(1);
+    expect(res.shared[0].vendorName).toBe("ABC Car Rentals");
+    expect(res.skippedPrimary).toBe(true);
+    expect(res.skippedIneligible).toEqual([SUSPENDED_ORG_ID]);
+
+    // Original lead untouched, no duplicate enquiry, no recipient vendor names leaked into lead_events
+    expect(dbState.leadsInsertCalled).toBe(false);
+    expect(dbState.leadsUpdateCalled).toBe(false);
+    expect(dbState.leads.get(LEAD_ID)?.vendor_id).toBe(PRIMARY_ORG_ID);
+    expect(dbState.leads.get(LEAD_ID)?.status).toBe("new");
+    expect(JSON.stringify(dbState.lead_events)).not.toContain("ABC Car Rentals");
+    expect(JSON.stringify(dbState.lead_events)).not.toContain(VENDOR_B_ID);
+
+    // Persisted into lead_vendor_assignments + admin-only audit_logs + vendor notification
+    expect(dbState.lead_vendor_assignments).toHaveLength(1);
+    expect(dbState.audit_logs).toHaveLength(1);
+    expect(dbState.notifications).toHaveLength(1);
+    expect(sendLeadAlertMock).toHaveBeenCalledTimes(1);
+    expect(sendCustomerEnquiryConfirmationMock).not.toHaveBeenCalled();
+
+    // Sharing history reconstructed accurately from audit_logs + lead_vendor_assignments + organizations + profiles
+    const history = await getLeadSharingHistory(LEAD_ID);
+    expect(history).toHaveLength(1);
+    expect(history[0].vendorName).toBe("ABC Car Rentals");
+    expect(history[0].vendorContact).toBe("abc@example.com · 0400000002");
+    expect(history[0].sharedByName).toBe("Super Admin");
+    expect(history[0].status).toBe("shared");
+    expect(history[0].notes).toBe("Shared via existing schema tables");
+
+    // Batch admin overview history matches
+    const grouped = await getAllLeadSharingHistory(100);
+    expect(grouped[LEAD_ID]).toHaveLength(1);
+    expect(grouped[LEAD_ID][0].vendorName).toBe("ABC Car Rentals");
+
+    // Duplicate share prevented by lead_vendor_assignments UNIQUE(lead_id, organization_id)
+    const dupRes = await shareLeadWithVendorsCore({
+      leadId: LEAD_ID,
+      recipientOrganizationIds: [VENDOR_B_ID],
+      adminUserId: ADMIN_ID,
+    });
+    expect(dupRes.shared).toHaveLength(0);
+    expect(dupRes.skippedDuplicates).toEqual(["ABC Car Rentals"]);
+
+    // Recipient vendor sees the shared lead; unrelated vendor sees nothing
+    const vendorBShares = await getAdminSharedLeadsForOrganizations([VENDOR_B_ID]);
+    expect(vendorBShares.has(LEAD_ID)).toBe(true);
+    const vendorCShares = await getAdminSharedLeadsForOrganizations([VENDOR_C_ID]);
+    expect(vendorCShares.size).toBe(0);
   });
 });
