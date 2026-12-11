@@ -90,10 +90,13 @@ describe("VehicleCard Image Containment, Daily/Weekly Pricing & Check Availabili
   });
 
   describe("2. Daily & Weekly Pricing Presentation and Missing-Price Handling", () => {
-    it("displays both authoritative daily ($25 /day) and weekly ($175 /week) prices in distinct badges", () => {
+    it("displays both authoritative daily ($25 /day) and weekly ($175 /week) prices side by side on ONE horizontal line", () => {
       const { getByTestId, container } = render(
         <VehicleCard vehicle={dailyAndWeeklyFixture} variant="grid" />,
       );
+
+      const pricingRow = getByTestId("pricing-row");
+      expect(pricingRow.className).toContain("grid-cols-2");
 
       const dailyBadge = getByTestId("daily-rate-badge");
       const weeklyBadge = getByTestId("weekly-rate-badge");
@@ -106,11 +109,29 @@ describe("VehicleCard Image Containment, Daily/Weekly Pricing & Check Availabili
       expect(weeklyBadge.textContent).toContain("/week");
       expect(weeklyBadge.className).toContain("bg-[#FFF3EB]");
 
-      expect(container.textContent).not.toContain("Weekly rate not provided");
-      expect(container.textContent).not.toContain("Daily rate not provided");
+      expect(container.textContent).not.toContain("Not provided");
     });
 
-    it("shows 'Weekly rate not provided' when weeklyRateAud is missing and never fabricates 7x daily or $0", () => {
+    it("renders discounted daily ($150 -> $120 /day) and weekly ($175 /week) on one horizontal row", () => {
+      const discountedWeeklyFixture: Vehicle = {
+        ...dailyAndWeeklyFixture,
+        pricePerDayAud: 150,
+        offerPriceAud: 120,
+        weeklyRateAud: 175,
+      };
+      const { getByTestId } = render(
+        <VehicleCard vehicle={discountedWeeklyFixture} variant="grid" />,
+      );
+
+      expect(getByTestId("pricing-row").className).toContain("grid-cols-2");
+      expect(getByTestId("daily-rate-badge").textContent).toContain("$150");
+      expect(getByTestId("daily-rate-badge").textContent).toContain("$120");
+      expect(getByTestId("daily-rate-badge").textContent).toContain("/day");
+      expect(getByTestId("weekly-rate-badge").textContent).toContain("$175");
+      expect(getByTestId("weekly-rate-badge").textContent).toContain("/week");
+    });
+
+    it("shows 'Weekly: Not provided' in the same 2-column horizontal row when weeklyRateAud is missing and never fabricates 7x daily or $0", () => {
       const missingWeekly: Vehicle = {
         ...dailyAndWeeklyFixture,
         pricePerDayAud: 25,
@@ -120,9 +141,10 @@ describe("VehicleCard Image Containment, Daily/Weekly Pricing & Check Availabili
         <VehicleCard vehicle={missingWeekly} variant="grid" />,
       );
 
+      expect(getByTestId("pricing-row").className).toContain("grid-cols-2");
       expect(getByTestId("daily-rate-badge").textContent).toContain("$25");
       expect(queryByTestId("weekly-rate-badge")).toBeNull();
-      expect(getByTestId("weekly-rate-missing").textContent).toContain("Weekly rate not provided");
+      expect(getByTestId("weekly-rate-missing").textContent).toContain("Weekly: Not provided");
       expect(container.textContent).not.toContain("$175");
       expect(container.textContent).not.toContain("$0");
       expect(container.textContent).not.toContain("/week");
@@ -137,12 +159,13 @@ describe("VehicleCard Image Containment, Daily/Weekly Pricing & Check Availabili
         <VehicleCard vehicle={zeroWeekly} variant="list" />,
       );
 
+      expect(getByTestId("pricing-row").className).toContain("grid-cols-2");
       expect(queryByTestId("weekly-rate-badge")).toBeNull();
-      expect(getByTestId("weekly-rate-missing").textContent).toContain("Weekly rate not provided");
+      expect(getByTestId("weekly-rate-missing").textContent).toContain("Weekly: Not provided");
       expect(container.textContent).not.toContain("$0");
     });
 
-    it("treats missing or zero pricePerDayAud as unavailable and never renders $0 /day", () => {
+    it("treats missing or zero pricePerDayAud as unavailable in the left column and never renders $0 /day", () => {
       const zeroDaily: Vehicle = {
         ...dailyAndWeeklyFixture,
         pricePerDayAud: 0,
@@ -152,8 +175,9 @@ describe("VehicleCard Image Containment, Daily/Weekly Pricing & Check Availabili
         <VehicleCard vehicle={zeroDaily} variant="grid" />,
       );
 
+      expect(getByTestId("pricing-row").className).toContain("grid-cols-2");
       expect(queryByTestId("daily-rate-badge")).toBeNull();
-      expect(getByTestId("daily-rate-missing").textContent).toContain("Daily rate not provided");
+      expect(getByTestId("daily-rate-missing").textContent).toContain("Daily: Not provided");
       expect(getByTestId("weekly-rate-badge").textContent).toContain("$175");
       expect(container.textContent).not.toContain("$0");
     });

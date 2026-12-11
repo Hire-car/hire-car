@@ -2,9 +2,10 @@
  * @vitest-environment jsdom
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { render, fireEvent } from "@testing-library/react";
+import { render, fireEvent, cleanup, waitFor } from "@testing-library/react";
 import { branchSchema } from "@/lib/validation/schemas";
 import { BranchForm } from "@/app/vendor/branches/branch-form";
+import { BranchLocationMap } from "@/app/vendor/branches/branch-map";
 
 // Mock branch server actions so we can test form UI & interactions cleanly
 vi.mock("@/app/vendor/branches/actions", () => ({
@@ -16,6 +17,7 @@ const ORG_ID = "11111111-1111-4111-8111-111111111111";
 
 describe("Feature 2 — Vendor Branch Schema Validation & Multi-Suburb Service Area UI", () => {
   beforeEach(() => {
+    cleanup();
     vi.clearAllMocks();
   });
 
@@ -165,6 +167,114 @@ describe("Feature 2 — Vendor Branch Schema Validation & Multi-Suburb Service A
 
       // Verify Update Branch button present
       expect(queryByText("Update Branch")).toBeTruthy();
+    });
+
+    it("BranchLocationMap distinguishes exact street pin vs approximate suburb centre, supports pan/zoom/recentre, and shows loading/error/fallback states", () => {
+      const { getByTestId, getByLabelText, rerender } = render(
+        <BranchLocationMap
+          suburb="Saint Marys"
+          city="Sydney"
+          state="NSW"
+          postcode="2760"
+          address="38 Australia Street, Saint Marys NSW 2760"
+          latitude={-33.7669}
+          longitude={150.7742}
+          coordinatePrecision="exact"
+          serviceSuburbs={["Saint Marys", "St Clair"]}
+        />,
+      );
+
+      const mapRoot = getByTestId("branch-location-map");
+      expect(mapRoot.getAttribute("data-precision")).toBe("exact");
+      expect(mapRoot.getAttribute("data-lat")).toBe("-33.76690");
+      expect(mapRoot.getAttribute("data-lng")).toBe("150.77420");
+      expect(mapRoot.getAttribute("data-zoom")).toBe("15");
+      expect(getByTestId("map-precision-badge").textContent).toContain("Exact street pin");
+      expect(getByTestId("map-confirmed-address").textContent).toContain(
+        "38 Australia Street, Saint Marys NSW 2760",
+      );
+
+      // Zoom in to street level 16 and pan via pointer drag -> Recentre button appears
+      fireEvent.click(getByLabelText("Zoom in map"));
+      expect(mapRoot.getAttribute("data-zoom")).toBe("16");
+
+      const mapRegion = getByLabelText("Map preview for Saint Marys");
+      fireEvent.pointerDown(mapRegion, { clientX: 100, clientY: 100, pointerId: 1 });
+      fireEvent.pointerMove(mapRegion, { clientX: 150, clientY: 130, pointerId: 1 });
+      fireEvent.pointerUp(mapRegion, { pointerId: 1 });
+      const recentreBtn = getByLabelText("Recentre map on branch");
+      expect(recentreBtn).toBeTruthy();
+      fireEvent.click(recentreBtn);
+
+      // Approximate suburb fallback is clearly labeled as approximate (never exact)
+      rerender(
+        <BranchLocationMap
+          suburb="Perth"
+          city="Perth"
+          state="WA"
+          postcode="6000"
+          latitude={null}
+          longitude={null}
+          coordinatePrecision="approximate"
+          isGeocoding={true}
+          geocodeError="Geocoding temporarily unavailable"
+          serviceSuburbs={["Perth"]}
+        />,
+      );
+      expect(getByTestId("branch-location-map").getAttribute("data-precision")).toBe("approximate");
+      expect(getByTestId("map-precision-badge").textContent).toContain("Approximate suburb");
+      expect(getByTestId("map-loading-indicator").textContent).toContain("Locating address");
+      expect(getByTestId("map-geocode-error").textContent).toContain("Geocoding temporarily unavailable");
+    });
+
+    it("BranchForm automatically re-geocodes saved physical address on edit and converts Photon [lng, lat] accurately", async () => {
+      const fetchMock = vi.fn().mockResolvedValue(
+        new Response(
+          JSON.stringify({
+            features: [
+              {
+                geometry: { type: "Point", coordinates: [115.8605, -31.9535] },
+                properties: {
+                  countrycode: "AU",
+                  housenumber: "100",
+                  street: "Hay Street",
+                  city: "Perth",
+                  state: "Western Australia",
+                  postcode: "6000",
+                  precision: "exact",
+                },
+              },
+            ],
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        ),
+      );
+      global.fetch = fetchMock;
+
+      const { getByTestId } = render(
+        <BranchForm
+          organizationId={ORG_ID}
+          branch={{
+            id: "b0000000-0000-4000-8000-000000000005",
+            name: "Perth Downtown Branch",
+            state: "WA",
+            city: "Perth",
+            suburb: "Perth",
+            postcode: "6000",
+            address: "100 Hay St, Perth WA 6000",
+            latitude: null,
+            longitude: null,
+            serviceSuburbs: ["Perth"],
+          }}
+        />,
+      );
+
+      await waitFor(() => {
+        const mapRoot = getByTestId("branch-location-map");
+        expect(mapRoot.getAttribute("data-precision")).toBe("exact");
+        expect(mapRoot.getAttribute("data-lat")).toBe("-31.95350");
+        expect(mapRoot.getAttribute("data-lng")).toBe("115.86050");
+      });
     });
   });
 });

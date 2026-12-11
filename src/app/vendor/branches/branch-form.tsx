@@ -18,7 +18,7 @@ import {
   Loader2,
 } from "lucide-react";
 import { createBranch, updateBranch } from "./actions";
-import { BranchLocationMap } from "./branch-map";
+import { BranchLocationMap, type CoordinatePrecision } from "./branch-map";
 import {
   AUSTRALIAN_STATES,
   CITIES_BY_STATE,
@@ -56,7 +56,57 @@ type GeocodeSuggestion = {
   postcode?: string;
   lat?: number;
   lng?: number;
+  precision?: CoordinatePrecision;
 };
+
+function isValidAustralianLatLng(lat: unknown, lng: unknown): boolean {
+  const latNum = Number(lat);
+  const lngNum = Number(lng);
+  return (
+    Number.isFinite(latNum) &&
+    Number.isFinite(lngNum) &&
+    latNum >= -44 &&
+    latNum <= -10 &&
+    lngNum >= 112.5 &&
+    lngNum <= 154.5
+  );
+}
+
+function mapPhotonFeatureToSuggestion(f: any): GeocodeSuggestion | null {
+  const p = f?.properties ?? {};
+  const coords = Array.isArray(f?.geometry?.coordinates) ? f.geometry.coordinates : null;
+  // Photon GeoJSON uses [longitude, latitude] — convert strictly to { lat, lng }
+  const lng = coords ? Number(coords[0]) : undefined;
+  const lat = coords ? Number(coords[1]) : undefined;
+  if (!isValidAustralianLatLng(lat, lng)) return null;
+
+  const streetPart = [p.housenumber, p.street].filter(Boolean).join(" ");
+  const suburbPart = p.locality || p.district || p.suburb || p.city || p.name;
+  const st = normalizeAustralianState(p.state);
+  const parts = [
+    streetPart || p.name,
+    suburbPart,
+    [st, p.postcode].filter(Boolean).join(" "),
+  ].filter(Boolean);
+  const label = Array.from(new Set(parts)).join(", ");
+  if (label.length < 4) return null;
+
+  const precision: CoordinatePrecision =
+    p.precision === "exact" || Boolean(p.housenumber || p.street)
+      ? "exact"
+      : "approximate";
+
+  return {
+    label,
+    suburb: suburbPart,
+    city: p.city || undefined,
+    state: st,
+    postcode: p.postcode && isValidAustralianPostcode(p.postcode) ? p.postcode : undefined,
+    lat,
+    lng,
+    precision,
+  };
+}
 
 export function BranchForm({
   organizationId,
@@ -102,6 +152,15 @@ export function BranchForm({
   const [whatsapp, setWhatsapp] = useState(branch?.whatsapp ?? "");
   const [latitude, setLatitude] = useState<number | null>(branch?.latitude ?? null);
   const [longitude, setLongitude] = useState<number | null>(branch?.longitude ?? null);
+  const [coordinatePrecision, setCoordinatePrecision] = useState<CoordinatePrecision>(
+    isValidAustralianLatLng(branch?.latitude, branch?.longitude)
+      ? "exact"
+      : initialSuburb
+        ? "approximate"
+        : "none",
+  );
+  const [confirmedAddress, setConfirmedAddress] = useState<string>(branch?.address ?? "");
+  const [geocodeError, setGeocodeError] = useState<string | null>(null);
   const [serviceSuburbs, setServiceSuburbs] = useState<string[]>(initialServiceSuburbs);
 
   // Suburb autocomplete state
@@ -220,6 +279,59 @@ export function BranchForm({
     return () => clearTimeout(timer);
   }, [suburbInput, suburbOpen, selectedState, localSuburbMatches.length, city]);
 
+  // Re-geocode saved branch physical address when editing an existing branch without stored lat/lng
+  useEffect(() => {
+    if (!branch?.address || isValidAustralianLatLng(branch.latitude, branch.longitude)) {
+      return;
+    }
+    const trimmedAddr = branch.address.trim();
+    if (trimmedAddr.length < 5) return;
+
+    const controller = new AbortController();
+    const stateHint = normalizeAustralianState(branch.state) ?? "";
+    const query = trimmedAddr.toLowerCase().includes("australia")
+      ? trimmedAddr
+      : `${trimmedAddr}${stateHint && !trimmedAddr.toUpperCase().includes(stateHint) ? ` ${stateHint}` : ""} Australia`;
+
+    const timer = setTimeout(async () => {
+      setAddressLoading(true);
+      setGeocodeError(null);
+      try {
+        const res = await fetch(
+          `/api/geocode?q=${encodeURIComponent(query)}&limit=3`,
+          { signal: controller.signal },
+        );
+        if (!res.ok) {
+          setGeocodeError("Could not verify saved address location on map.");
+          return;
+        }
+        const data = await res.json();
+        const features = Array.isArray(data?.features) ? data.features : [];
+        const mapped = features
+          .map(mapPhotonFeatureToSuggestion)
+          .filter((item: GeocodeSuggestion | null): item is GeocodeSuggestion => Boolean(item));
+        const best = mapped.find((m: GeocodeSuggestion) => m.precision === "exact") ?? mapped[0];
+        if (best && typeof best.lat === "number" && typeof best.lng === "number") {
+          setLatitude(best.lat);
+          setLongitude(best.lng);
+          setCoordinatePrecision(best.precision ?? "approximate");
+          setConfirmedAddress(trimmedAddr);
+        }
+      } catch (err) {
+        if ((err as Error)?.name !== "AbortError") {
+          setGeocodeError("Geocoding service unavailable — showing approximate area.");
+        }
+      } finally {
+        setAddressLoading(false);
+      }
+    }, 100);
+
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
+  }, [branch?.id, branch?.address, branch?.state, branch?.latitude, branch?.longitude]);
+
   // Geocode suggestions for physical street address
   useEffect(() => {
     const q = address.trim();
@@ -228,44 +340,44 @@ export function BranchForm({
       return () => clearTimeout(clearId);
     }
 
+    const controller = new AbortController();
+    const hasStateInQuery = q.toUpperCase().includes(selectedState);
+    const hasAustraliaInQuery = q.toLowerCase().includes("australia");
+    const fullQuery = `${q}${hasStateInQuery ? "" : ` ${selectedState}`}${hasAustraliaInQuery ? "" : " Australia"}`;
+
     const timer = setTimeout(async () => {
       setAddressLoading(true);
+      setGeocodeError(null);
       try {
         const res = await fetch(
-          `/api/geocode?q=${encodeURIComponent(`${q} ${selectedState}`)}&limit=5`,
+          `/api/geocode?q=${encodeURIComponent(fullQuery)}&limit=5`,
+          { signal: controller.signal },
         );
-        if (!res.ok) return;
+        if (!res.ok) {
+          setAddressSuggestions([]);
+          setGeocodeError("Address autocomplete temporarily unavailable.");
+          return;
+        }
         const data = await res.json();
         const features = Array.isArray(data?.features) ? data.features : [];
         const mapped: GeocodeSuggestion[] = features
-          .map((f: any) => {
-            const p = f?.properties ?? {};
-            const streetPart = [p.housenumber, p.street].filter(Boolean).join(" ");
-            const suburbPart = p.locality || p.district || p.city || p.name;
-            const st = normalizeAustralianState(p.state);
-            const parts = [streetPart || p.name, suburbPart, [st, p.postcode].filter(Boolean).join(" ")]
-              .filter(Boolean);
-            const label = Array.from(new Set(parts)).join(", ");
-            const coords = Array.isArray(f?.geometry?.coordinates) ? f.geometry.coordinates : null;
-            return {
-              label,
-              suburb: suburbPart,
-              state: st,
-              postcode: p.postcode,
-              lng: coords ? Number(coords[0]) : undefined,
-              lat: coords ? Number(coords[1]) : undefined,
-            };
-          })
-          .filter((item: GeocodeSuggestion) => item.label.length >= 6);
+          .map(mapPhotonFeatureToSuggestion)
+          .filter((item: GeocodeSuggestion | null): item is GeocodeSuggestion => Boolean(item));
         setAddressSuggestions(mapped);
-      } catch {
-        setAddressSuggestions([]);
+      } catch (err) {
+        if ((err as Error)?.name !== "AbortError") {
+          setAddressSuggestions([]);
+          setGeocodeError("Address autocomplete unavailable — check connection.");
+        }
       } finally {
         setAddressLoading(false);
       }
     }, 350);
 
-    return () => clearTimeout(timer);
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
   }, [address, addressOpen, selectedState]);
 
   // Service-area suburb candidates (nearby suggestions when query empty, search when typing)
@@ -361,11 +473,13 @@ export function BranchForm({
     if (typeof entry.lat === "number" && typeof entry.lng === "number") {
       setLatitude(entry.lat);
       setLongitude(entry.lng);
+      setCoordinatePrecision("approximate");
     } else {
       const known = resolveSuburbEntry(entry.suburb, st);
       if (known) {
         setLatitude(known.lat);
         setLongitude(known.lng);
+        setCoordinatePrecision("approximate");
         if (!entry.postcode) setPostcode(known.postcode);
       }
     }
@@ -733,19 +847,36 @@ export function BranchForm({
                             type="button"
                             onClick={() => {
                               setAddress(item.label);
-                              if (typeof item.lat === "number" && typeof item.lng === "number") {
-                                setLatitude(item.lat);
-                                setLongitude(item.lng);
+                              setConfirmedAddress(item.label);
+                              setGeocodeError(null);
+                              if (isValidAustralianLatLng(item.lat, item.lng)) {
+                                setLatitude(item.lat!);
+                                setLongitude(item.lng!);
+                                setCoordinatePrecision(item.precision ?? "approximate");
                               }
-                              if (item.postcode && isPostcodeValidForState(item.postcode, selectedState) && !postcode) {
+                              if (item.state) {
+                                setSelectedState(item.state);
+                              }
+                              if (item.postcode && isPostcodeValidForState(item.postcode, item.state ?? selectedState) && !postcode) {
                                 setPostcode(item.postcode);
                               }
                               setAddressOpen(false);
                             }}
-                            className="flex w-full items-center gap-2 px-3.5 py-2 text-left text-sm text-slate-800 hover:bg-orange-50"
+                            className="flex w-full items-center justify-between gap-2 px-3.5 py-2 text-left text-sm text-slate-800 hover:bg-orange-50"
                           >
-                            <MapPin className="h-3.5 w-3.5 text-[#ea580c] shrink-0" />
-                            <span className="truncate">{item.label}</span>
+                            <span className="flex items-center gap-2 min-w-0">
+                              <MapPin className="h-3.5 w-3.5 text-[#ea580c] shrink-0" />
+                              <span className="truncate">{item.label}</span>
+                            </span>
+                            <span
+                              className={`shrink-0 rounded px-1.5 py-0.5 text-[10px] font-semibold ${
+                                item.precision === "exact"
+                                  ? "bg-emerald-50 text-emerald-700"
+                                  : "bg-amber-50 text-amber-700"
+                              }`}
+                            >
+                              {item.precision === "exact" ? "Exact" : "Approx."}
+                            </span>
                           </button>
                         </li>
                       ))}
@@ -957,8 +1088,12 @@ export function BranchForm({
             city={city}
             state={selectedState}
             postcode={postcode}
+            address={confirmedAddress || address}
             latitude={latitude}
             longitude={longitude}
+            coordinatePrecision={coordinatePrecision}
+            isGeocoding={addressLoading}
+            geocodeError={geocodeError}
             serviceSuburbs={serviceSuburbs}
           />
 

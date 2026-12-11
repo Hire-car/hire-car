@@ -97,12 +97,14 @@ const baseVehicle: Vehicle = {
 };
 
 describe("VehicleCard Image 3 pricing and field gating", () => {
-  it("shows explicit missing weekly rate notice when weeklyRateAud is absent and displays daily price, location, and CTA", () => {
+  it("shows explicit missing weekly rate notice in the same horizontal pricing row when weeklyRateAud is absent", () => {
     const { container, unmount } = render(<VehicleCard vehicle={{ ...baseVehicle, weeklyRateAud: null }} />);
     const text = container.textContent || "";
+    const pricingRow = container.querySelector("[data-testid='pricing-row']");
+    expect(pricingRow?.getAttribute("class")).toContain("grid-cols-2");
     expect(text).toContain("$45");
     expect(text).toContain("/day");
-    expect(text).toContain("Weekly rate not provided");
+    expect(text).toContain("Weekly: Not provided");
     expect(text).not.toContain("/week");
     expect(text).not.toContain("$315"); // must never fabricate 7x daily
     expect(text).not.toContain("$0");

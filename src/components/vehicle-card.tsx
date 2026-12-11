@@ -80,47 +80,50 @@ export function VehicleCard({
               </div>
             )}
           </div>
-          <div className="flex items-center gap-2 mt-2.5 flex-wrap">
+          <div
+            data-testid="pricing-row"
+            className="grid grid-cols-2 gap-1.5 mt-2.5"
+          >
             {hasDailyRate ? (
               <span
                 data-testid="daily-rate-badge"
-                className="inline-flex items-baseline gap-1 rounded-md bg-[#EFF4FA] border border-slate-200/70 px-2 py-1 text-slate-900"
+                className="inline-flex items-baseline justify-center gap-1 rounded-md bg-[#EFF4FA] border border-slate-200/70 px-1.5 py-1 text-slate-900 min-w-0 whitespace-nowrap"
               >
                 {hasOfferPrice && (
-                  <span className="text-[11px] font-semibold text-slate-400 line-through">
+                  <span className="text-[10px] font-semibold text-slate-400 line-through">
                     {formatAudWhole(vehicle.pricePerDayAud)}
                   </span>
                 )}
-                <strong className="text-sm font-extrabold">
+                <strong className="text-xs font-extrabold">
                   {formatAudWhole(effectiveDailyRate)}
                 </strong>
-                <span className="text-[11px] font-medium text-slate-500">/day</span>
+                <span className="text-[10px] font-medium text-slate-500">/day</span>
               </span>
             ) : (
               <span
                 data-testid="daily-rate-missing"
-                className="inline-flex items-center rounded-md bg-slate-50 border border-slate-200/80 px-2 py-1 text-[11px] font-medium text-slate-500"
+                className="inline-flex items-center justify-center rounded-md bg-slate-50 border border-slate-200/80 px-1.5 py-1 text-[10px] font-medium text-slate-500 text-center min-w-0 truncate"
               >
-                Daily rate not provided
+                Daily: Not provided
               </span>
             )}
 
             {hasWeeklyRate ? (
               <span
                 data-testid="weekly-rate-badge"
-                className="inline-flex items-baseline gap-1 rounded-md bg-[#FFF3EB] border border-orange-200/70 px-2 py-1 text-slate-900"
+                className="inline-flex items-baseline justify-center gap-1 rounded-md bg-[#FFF3EB] border border-orange-200/70 px-1.5 py-1 text-slate-900 min-w-0 whitespace-nowrap"
               >
-                <strong className="text-sm font-extrabold">
+                <strong className="text-xs font-extrabold">
                   {formatAudWhole(vehicle.weeklyRateAud!)}
                 </strong>
-                <span className="text-[11px] font-medium text-slate-600">/week</span>
+                <span className="text-[10px] font-medium text-slate-600">/week</span>
               </span>
             ) : (
               <span
                 data-testid="weekly-rate-missing"
-                className="inline-flex items-center rounded-md bg-slate-50 border border-slate-200/80 px-2 py-1 text-[11px] font-medium text-slate-500"
+                className="inline-flex items-center justify-center rounded-md bg-slate-50 border border-slate-200/80 px-1.5 py-1 text-[10px] font-medium text-slate-500 text-center min-w-0 truncate"
               >
-                Weekly rate not provided
+                Weekly: Not provided
               </span>
             )}
           </div>
@@ -164,11 +167,14 @@ export function VehicleCard({
         {/* Details & Pricing */}
         <div className="flex-1 min-w-0 p-4 sm:p-5 flex flex-col justify-between gap-4">
           <div className="space-y-2.5">
-            <div className="flex flex-wrap items-center gap-2">
+            <div
+              data-testid="pricing-row"
+              className="grid grid-cols-2 sm:inline-grid sm:grid-cols-2 gap-2"
+            >
               {hasDailyRate ? (
                 <div
                   data-testid="daily-rate-badge"
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-[#EFF4FA] border border-slate-200/60 px-3 py-1.5"
+                  className="flex items-center justify-center gap-1.5 rounded-lg bg-[#EFF4FA] border border-slate-200/60 px-2.5 py-1.5 min-w-0 whitespace-nowrap"
                 >
                   <CalendarDays
                     className="h-3.5 w-3.5 text-[#2563EB] shrink-0"
@@ -179,42 +185,44 @@ export function VehicleCard({
                       {formatAudWhole(vehicle.pricePerDayAud)}
                     </span>
                   )}
-                  <span className="text-base font-extrabold text-slate-950 leading-none">
+                  <span className="text-sm sm:text-base font-extrabold text-slate-950 leading-none">
                     {formatAudWhole(effectiveDailyRate)}
                   </span>
-                  <span className="text-xs font-medium text-slate-500">/day</span>
+                  <span className="text-[11px] sm:text-xs font-medium text-slate-500">
+                    /day
+                  </span>
                 </div>
               ) : (
                 <div
                   data-testid="daily-rate-missing"
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-slate-50 border border-slate-200/80 px-3 py-1.5 text-xs font-medium text-slate-500"
+                  className="flex items-center justify-center gap-1 rounded-lg bg-slate-50 border border-slate-200/80 px-2 py-1.5 text-[11px] font-medium text-slate-500 min-w-0 whitespace-nowrap"
                 >
-                  <CalendarDays className="h-3.5 w-3.5 text-slate-400 shrink-0" aria-hidden="true" />
-                  <span>Daily rate not provided</span>
+                  <span className="truncate">Daily: Not provided</span>
                 </div>
               )}
 
               {hasWeeklyRate ? (
                 <div
                   data-testid="weekly-rate-badge"
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-[#FFF3EB] border border-orange-200/60 px-3 py-1.5"
+                  className="flex items-center justify-center gap-1.5 rounded-lg bg-[#FFF3EB] border border-orange-200/60 px-2.5 py-1.5 min-w-0 whitespace-nowrap"
                 >
                   <CalendarDays
                     className="h-3.5 w-3.5 text-[#ea580c] shrink-0"
                     aria-hidden="true"
                   />
-                  <span className="text-base font-extrabold text-slate-950 leading-none">
+                  <span className="text-sm sm:text-base font-extrabold text-slate-950 leading-none">
                     {formatAudWhole(vehicle.weeklyRateAud!)}
                   </span>
-                  <span className="text-xs font-medium text-slate-600">/week</span>
+                  <span className="text-[11px] sm:text-xs font-medium text-slate-600">
+                    /week
+                  </span>
                 </div>
               ) : (
                 <div
                   data-testid="weekly-rate-missing"
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-slate-50 border border-slate-200/80 px-3 py-1.5 text-xs font-medium text-slate-500"
+                  className="flex items-center justify-center gap-1 rounded-lg bg-slate-50 border border-slate-200/80 px-2 py-1.5 text-[11px] font-medium text-slate-500 min-w-0 whitespace-nowrap"
                 >
-                  <CalendarDays className="h-3.5 w-3.5 text-slate-400 shrink-0" aria-hidden="true" />
-                  <span>Weekly rate not provided</span>
+                  <span className="truncate">Weekly: Not provided</span>
                 </div>
               )}
             </div>
@@ -281,70 +289,65 @@ export function VehicleCard({
         </div>
       </div>
 
-      {/* 2. Card Body: Daily/Weekly Pricing, Vehicle Name, Location, CTA */}
+      {/* 2. Card Body: Daily/Weekly Pricing on ONE Horizontal Row, Vehicle Name, Location, CTA */}
       <div className="flex flex-1 flex-col px-3.5 pb-3.5 pt-2 bg-white">
-        {/* Daily & Weekly Rate Badges (never overlap image; distinct blue/orange styling) */}
+        {/* Daily & Weekly Rate Badges — ALWAYS side by side in 2 equal-width columns */}
         <div
-          className={`mb-3 ${
-            hasDailyRate && hasWeeklyRate
-              ? "grid grid-cols-2 gap-2"
-              : "flex flex-col gap-1.5"
-          }`}
+          data-testid="pricing-row"
+          className="grid grid-cols-2 gap-1.5 sm:gap-2 mb-3 items-stretch"
         >
           {hasDailyRate ? (
             <div
               data-testid="daily-rate-badge"
-              className="flex items-center justify-center gap-1.5 rounded-lg bg-[#EFF4FA] border border-slate-200/60 px-2.5 py-1.5 min-w-0"
+              className="flex items-center justify-center gap-1 rounded-lg bg-[#EFF4FA] border border-slate-200/60 px-2 py-1.5 min-w-0 min-h-[34px] whitespace-nowrap"
             >
               <CalendarDays
                 className="h-3.5 w-3.5 text-[#2563EB] shrink-0"
                 aria-hidden="true"
               />
               {hasOfferPrice && (
-                <span className="text-xs font-semibold text-slate-400 line-through leading-none shrink-0">
+                <span className="text-[11px] font-semibold text-slate-400 line-through leading-none shrink-0">
                   {formatAudWhole(vehicle.pricePerDayAud)}
                 </span>
               )}
-              <span className="text-[15px] font-extrabold text-slate-950 leading-none truncate">
+              <span className="text-[13px] sm:text-[15px] font-extrabold text-slate-950 leading-none">
                 {formatAudWhole(effectiveDailyRate)}
               </span>
-              <span className="text-[11px] font-medium text-slate-500 shrink-0">
+              <span className="text-[10px] sm:text-[11px] font-medium text-slate-500 shrink-0">
                 /day
               </span>
             </div>
           ) : (
             <div
               data-testid="daily-rate-missing"
-              className="flex items-center justify-center gap-1.5 rounded-lg bg-slate-50 border border-slate-200/80 px-2.5 py-1.5 min-w-0 text-[11px] font-medium text-slate-500"
+              className="flex items-center justify-center rounded-lg bg-slate-50 border border-slate-200/80 px-1.5 py-1.5 min-w-0 min-h-[34px] text-[10px] sm:text-[11px] font-medium text-slate-500 text-center"
             >
-              <CalendarDays className="h-3.5 w-3.5 text-slate-400 shrink-0" aria-hidden="true" />
-              <span className="truncate">Daily rate not provided</span>
+              <span className="truncate">Daily: Not provided</span>
             </div>
           )}
 
           {hasWeeklyRate ? (
             <div
               data-testid="weekly-rate-badge"
-              className="flex items-center justify-center gap-1.5 rounded-lg bg-[#FFF3EB] border border-orange-200/60 px-2.5 py-1.5 min-w-0"
+              className="flex items-center justify-center gap-1 rounded-lg bg-[#FFF3EB] border border-orange-200/60 px-2 py-1.5 min-w-0 min-h-[34px] whitespace-nowrap"
             >
               <CalendarDays
                 className="h-3.5 w-3.5 text-[#ea580c] shrink-0"
                 aria-hidden="true"
               />
-              <span className="text-[15px] font-extrabold text-slate-950 leading-none truncate">
+              <span className="text-[13px] sm:text-[15px] font-extrabold text-slate-950 leading-none">
                 {formatAudWhole(vehicle.weeklyRateAud!)}
               </span>
-              <span className="text-[11px] font-medium text-slate-600 shrink-0">
+              <span className="text-[10px] sm:text-[11px] font-medium text-slate-600 shrink-0">
                 /week
               </span>
             </div>
           ) : (
             <div
               data-testid="weekly-rate-missing"
-              className="flex items-center justify-center gap-1.5 rounded-lg bg-slate-50 border border-slate-200/80 px-2.5 py-1.5 min-w-0 text-[11px] font-medium text-slate-500"
+              className="flex items-center justify-center rounded-lg bg-slate-50 border border-slate-200/80 px-1.5 py-1.5 min-w-0 min-h-[34px] text-[10px] sm:text-[11px] font-medium text-slate-500 text-center"
             >
-              <CalendarDays className="h-3.5 w-3.5 text-slate-400 shrink-0" aria-hidden="true" />
-              <span className="truncate">Weekly rate not provided</span>
+              <span className="truncate">Weekly: Not provided</span>
             </div>
           )}
         </div>
