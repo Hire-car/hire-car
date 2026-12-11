@@ -109,9 +109,9 @@ export const getCachedSimilarVehicles = unstable_cache(
       .from("vehicles")
       .select(`
         id, slug, title, make, model, year, seats, fuel, transmission, category,
-        price_per_day_aud, status, instant_book,
+        price_per_day_aud, weekly_rate_aud, status, instant_book,
         organizations!inner(name, slug),
-        branches!inner(name, city, state, status),
+        branches!inner(name, city, state, suburb, status),
         vehicle_images(storage_path, approved, sort_order)
       `)
       .eq("status", "approved")
@@ -129,9 +129,9 @@ export const getCachedSimilarVehicles = unstable_cache(
         .from("vehicles")
         .select(`
           id, slug, title, make, model, year, seats, fuel, transmission, category,
-          price_per_day_aud, status, instant_book,
+          price_per_day_aud, weekly_rate_aud, status, instant_book,
           organizations!inner(name, slug),
-          branches!inner(name, city, state, status),
+          branches!inner(name, city, state, suburb, status),
           vehicle_images(storage_path, approved, sort_order)
         `)
         .eq("status", "approved")
@@ -152,7 +152,7 @@ export const getCachedSimilarVehicles = unstable_cache(
 
     return data.map((v) => {
       const org = v.organizations as unknown as { name: string; slug: string };
-      const branch = v.branches as unknown as { name: string; city: string; state: string };
+      const branch = v.branches as unknown as { name: string; city: string; state: string; suburb?: string | null };
       const imgs = (v.vehicle_images as unknown as VehicleImageRecord[]) ?? [];
 
       return {
@@ -167,8 +167,10 @@ export const getCachedSimilarVehicles = unstable_cache(
         transmission: v.transmission,
         category: v.category,
         pricePerDayAud: v.price_per_day_aud,
+        weeklyRateAud: (v as { weekly_rate_aud?: number | null }).weekly_rate_aud ?? null,
         city: branch.city,
         state: branch.state,
+        suburb: branch.suburb ?? null,
         imageUrl: resolveVehicleImage(supabaseUrl, imgs, v.category),
         vendorName: org.name,
         vendorSlug: org.slug,

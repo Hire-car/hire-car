@@ -40,6 +40,9 @@ interface Vehicle {
     name: string;
     city: string;
     state: string;
+    suburb?: string | null;
+    postcode?: string | null;
+    service_suburbs?: string[] | null;
     status: string;
   };
   vehicle_features: { feature: string }[] | null;
@@ -113,6 +116,9 @@ async function processTypesenseOperation(job: SearchIndexJob, vehicle: Vehicle |
     no_hidden_fees: vehicle.no_hidden_fees,
     city: branch.city,
     state: branch.state,
+    suburb: branch.suburb ?? null,
+    postcode: branch.postcode ?? null,
+    service_suburbs: Array.isArray(branch.service_suburbs) ? branch.service_suburbs : [],
     vendor_name: org.name,
     vendor_slug: org.slug,
     vendor_logo_url: org.logo_url,
@@ -218,7 +224,7 @@ serve(async (req) => {
               price_per_day_aud, weekly_rate_aud, monthly_rate_aud,
               free_delivery, free_cancellation, no_hidden_fees, status, organization_id,
               organizations(name, slug, status, logo_url, verified_at),
-              branches(name, city, state, status),
+              branches(name, city, state, suburb, postcode, service_suburbs, status),
               vehicle_features(feature)
             `,
             )

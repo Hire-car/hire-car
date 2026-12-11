@@ -30,44 +30,40 @@ const sampleVehicle: Vehicle = {
 };
 
 describe("Marketplace Vehicle Card & Indexing Synchronization Integrity", () => {
-  describe("1. VehicleCard Original Presentation & Floating Price Card", () => {
-    it("renders hero image section with original floating price card and image containment", () => {
+  describe("1. VehicleCard Image 3 Presentation & Pricing Badges", () => {
+    it("renders landscape clean white image containment with object-contain and distinct daily/weekly rate badges", () => {
       const { container } = render(<VehicleCard vehicle={sampleVehicle} />);
-      
-      // Hero image container (4:3 aspect ratio with blurred background extension)
-      const heroSection = container.querySelector(".aspect-\\[4\\/3\\]");
+
+      const heroSection = container.querySelector(".aspect-\\[16\\/10\\]");
       expect(heroSection).not.toBeNull();
 
-      // Original floating price badge inside hero section
-      expect(heroSection?.textContent).toContain("$320");
-      expect(heroSection?.textContent).toContain("/day");
-      expect(heroSection?.textContent).toContain("Weekly from");
-      expect(heroSection?.textContent).toContain("$1950");
+      // Daily and weekly pricing pills rendered cleanly
+      expect(container.textContent).toContain("$320");
+      expect(container.textContent).toContain("/day");
+      expect(container.textContent).toContain("$1950");
+      expect(container.textContent).toContain("/week");
 
-      // Verify foreground car image uses object-contain and never object-cover
+      // Foreground car image uses object-contain and never object-cover
       const img = heroSection?.querySelector("img[alt='2024 BMW M4 Competition Coupe']");
       expect(img?.getAttribute("class")).toContain("object-contain");
       expect(img?.getAttribute("class")).not.toContain("object-cover");
-
-      // Verify hero image section uses clean white product card containment
-      const innerBox = heroSection?.querySelector(".bg-white");
-      expect(innerBox).not.toBeNull();
     });
 
-    it("renders vehicle title, vendor info, and specs in the card body", () => {
+    it("renders vehicle title, location, favourite button, and Check Availability CTA", () => {
       const { container } = render(<VehicleCard vehicle={sampleVehicle} />);
-      
+
       expect(container.textContent).toContain("2024 BMW M4 Competition Coupe");
-      expect(container.textContent).toContain("Melbourne Drive Co");
-      expect(container.textContent).toContain("4 Seats");
-      expect(container.textContent).toContain("Automatic");
-      expect(container.textContent).toContain("Petrol");
+      expect(container.textContent).toContain("Melbourne, VIC");
+      expect(container.textContent).toContain("Check Availability");
+      expect(container.querySelector("button[aria-label='Save vehicle']")).not.toBeNull();
     });
 
-    it("preserves photo counter and badges without interfering with car body", () => {
-      const { container } = render(<VehicleCard vehicle={sampleVehicle} priority={true} />);
-      expect(container.textContent).toContain("1/4");
-      expect(container.textContent).toContain("Featured");
+    it("gracefully hides weekly price when weeklyRateAud is unavailable", () => {
+      const dailyOnly = { ...sampleVehicle, weeklyRateAud: null };
+      const { container } = render(<VehicleCard vehicle={dailyOnly} priority={true} />);
+      expect(container.textContent).toContain("$320");
+      expect(container.textContent).toContain("/day");
+      expect(container.textContent).not.toContain("/week");
     });
   });
 });

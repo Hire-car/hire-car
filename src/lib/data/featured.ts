@@ -22,7 +22,7 @@ export const getActiveFeaturedVehicles = unstable_cache(
         id, slug, title, make, model, year, seats, fuel, transmission, category,
         price_per_day_aud, weekly_rate_aud, monthly_rate_aud, daily_distance_limit_km,
         extra_distance_fee_aud, instant_book, status,
-        branches!inner(name, city, state, status),
+        branches!inner(name, city, state, suburb, status),
         organizations!inner(name, slug, status, logo_url, verified_at),
         vehicle_images(storage_path, approved, sort_order),
         vehicle_features(feature)
@@ -61,7 +61,7 @@ export const getActiveFeaturedVehicles = unstable_cache(
     daily_distance_limit_km: number | null;
     extra_distance_fee_aud: number | null;
     instant_book: boolean;
-    branches: { name: string; city: string; state: string };
+    branches: { name: string; city: string; state: string; suburb?: string | null };
     organizations: { name: string; slug: string; logo_url: string | null; verified_at: string | null };
     vehicle_images?: VehicleImageRecord[] | null;
     vehicle_features?: { feature: string }[] | null;
@@ -116,6 +116,7 @@ export const getActiveFeaturedVehicles = unstable_cache(
       instantBook: v.instant_book,
       city: v.branches.city,
       state: v.branches.state,
+      suburb: v.branches.suburb ?? null,
       imageUrl: resolveVehicleImage(supabaseUrl, v.vehicle_images ?? [], v.category),
       imageCount: v.vehicle_images?.length || 1,
       vendorName: v.organizations.name,

@@ -96,52 +96,55 @@ const baseVehicle: Vehicle = {
   verified: true,
 };
 
-describe("VehicleCard enrichment field gating", () => {
-  it("hides rating, weekly/monthly, logo, Super Host and delivery when their data is absent", () => {
-    const { container, unmount } = render(<VehicleCard vehicle={{ ...baseVehicle, dailyDistanceLimitKm: 200 }} />);
+describe("VehicleCard Image 3 pricing and field gating", () => {
+  it("hides weekly rate pill when weeklyRateAud is absent and displays daily price, location, and CTA", () => {
+    const { container, unmount } = render(<VehicleCard vehicle={{ ...baseVehicle, weeklyRateAud: null }} />);
     const text = container.textContent || "";
-    expect(text).not.toContain("Reviews");
-    expect(text).not.toContain("Weekly from");
-    expect(text).not.toContain("Super Host");
-    expect(text).not.toContain("Free delivery");
-    expect(text).not.toContain("Unlimited km"); // KM limit set => 200 km/day
-    expect(container.querySelector("img[alt='Acme Rentals']")).toBeNull(); // no logo
+    expect(text).toContain("$45");
+    expect(text).toContain("/day");
+    expect(text).not.toContain("/week");
+    expect(text).toContain("2023 Test Car");
+    expect(text).toContain("Sydney, NSW");
+    expect(text).toContain("Check Availability");
     unmount();
   });
 
-  it("shows rating, weekly/monthly, logo, Super Host, delivery and chips when present", () => {
+  it("displays distinct daily and weekly prices, branch suburb, favourite button, and availability link with preserved params", () => {
     const vehicle: Vehicle = {
       ...baseVehicle,
-      avgRating: 4.9,
-      reviewCount: 38,
-      weeklyRateAud: 210,
-      monthlyRateAud: 800,
-      vendorLogoUrl: "https://example.supabase.co/logo.png",
-      superHost: true,
-      features: ["Air Conditioning"],
-      freeDelivery: true,
-      freeCancellation: true,
-      noHiddenFees: true,
-      dailyDistanceLimitKm: null, // unlimited
+      suburb: "The Ponds",
+      state: "NSW",
+      pricePerDayAud: 24,
+      weeklyRateAud: 160,
     };
-    const { container, unmount } = render(<VehicleCard vehicle={vehicle} variant="featured" />);
+    const { container, unmount } = render(
+      <VehicleCard
+        vehicle={vehicle}
+        variant="grid"
+        enquiryQuery="?pickup=2026-12-15&return=2026-12-20"
+      />,
+    );
     const text = container.textContent || "";
-    expect(text).toContain("(38)");
-    expect(text).toContain("Weekly from");
-    expect(text).toContain("210");
+    expect(text).toContain("$24");
+    expect(text).toContain("/day");
+    expect(text).toContain("$160");
+    expect(text).toContain("/week");
+    expect(text).toContain("The Ponds, NSW");
+    expect(text).toContain("Check Availability");
 
-
-    expect(text).toContain("Free cancellation");
-    expect(text).toContain("No hidden fees");
-    expect(text).toContain("Unlimited km");
-    expect(text).toContain("Featured");
-    expect(container.querySelector("img[alt='Acme Rentals']")).not.toBeNull();
+    const anchors = Array.from(container.querySelectorAll("a"));
+    const ctaLink = anchors.find((a) => a.textContent?.includes("Check Availability"));
+    expect(ctaLink).toBeTruthy();
+    expect(ctaLink?.getAttribute("href")).toBe(
+      `/cars/${vehicle.slug}?pickup=2026-12-15&return=2026-12-20#enquiry-section`,
+    );
+    expect(container.querySelector("button[aria-label='Save vehicle']")).not.toBeNull();
     unmount();
   });
 });
 
 describe("Property 3: VehicleCard Field Completeness", () => {
-  it("rendered VehicleCard contains vehicle name, category, price, vendor name, location city, and CTA link for any valid Vehicle", () => {
+  it("rendered VehicleCard contains vehicle name, daily price, location, favourite button, and availability CTA link for any valid Vehicle", () => {
     fc.assert(
       fc.property(vehicleArb, (arbVehicle) => {
         const vehicle = toComponentVehicle(arbVehicle);
@@ -155,15 +158,14 @@ describe("Property 3: VehicleCard Field Completeness", () => {
         // Price per day must be present (as rendered number)
         expect(textContent).toContain(String(vehicle.pricePerDayAud));
 
-        // Vendor name must be present
-        expect(textContent).toContain(vehicle.vendorName);
-
-        // Location city must be present
+        // Location city/suburb must be present
         expect(textContent).toContain(vehicle.city);
 
-        // CTA link to vehicle detail page must be present
+        // Detail link and Check Availability CTA must be present
         const link = container.querySelector(`a[href="/cars/${vehicle.slug}"]`);
         expect(link).not.toBeNull();
+        const ctaLink = container.querySelector(`a[href="/cars/${vehicle.slug}#enquiry-section"]`);
+        expect(ctaLink).not.toBeNull();
 
         // Cleanup to avoid DOM accumulation
         unmount();

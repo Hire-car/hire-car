@@ -2,6 +2,13 @@ import { z } from "zod";
 import { WEEKDAYS } from "@/lib/whatsapp/business-hours";
 import { VEHICLE_FEATURES } from "@/lib/vehicle-badges";
 import { VEHICLE_CATEGORIES } from "@/lib/seo/categories";
+import {
+  dedupeServiceSuburbs,
+  isPostcodeValidForState,
+  isValidAustralianPostcode,
+  isValidAustralianState,
+  normalizeAustralianState,
+} from "@/lib/locations/australia";
 
 /**
  * Validates an Australian Business Number (ABN) using the ATO checksum algorithm.
@@ -81,15 +88,64 @@ export const vehicleSchema = z.object({
   noHiddenFees: z.boolean().default(false),
 });
 
-export const branchSchema = z.object({
-  organizationId: z.string().uuid(),
-  name: z.string().trim().min(2).max(120),
-  city: z.string().trim().min(2).max(80),
-  state: z.string().trim().min(2).max(40),
-  address: z.string().trim().min(6).max(240),
-  phone: z.string().trim().min(8).max(30).optional().or(z.literal("")),
-  whatsapp: z.string().trim().min(8).max(30).optional().or(z.literal("")),
-});
+export const branchSchema = z
+  .object({
+    organizationId: z.string().uuid(),
+    name: z.string().trim().min(2, "Branch name is required").max(120),
+    city: z.string().trim().min(2, "City / Region is required").max(80),
+    state: z
+      .string()
+      .trim()
+      .min(2, "State is required")
+      .max(40)
+      .refine((val) => isValidAustralianState(val), "Please select a valid Australian state or territory")
+      .transform((val) => normalizeAustralianState(val) ?? val.toUpperCase()),
+    suburb: z.string().trim().min(2, "Suburb is required").max(100),
+    postcode: z
+      .string()
+      .trim()
+      .refine((val) => isValidAustralianPostcode(val), "Postcode must be a 4-digit Australian postcode"),
+    address: z.string().trim().min(6, "Physical address is required").max(240),
+    phone: z.string().trim().min(8).max(30).optional().or(z.literal("")),
+    whatsapp: z.string().trim().min(8).max(30).optional().or(z.literal("")),
+    latitude: z
+      .preprocess(
+        (val) => (val === "" || val === null || val === undefined ? null : Number(val)),
+        z.number().min(-45).max(-9).nullable().optional(),
+      ),
+    longitude: z
+      .preprocess(
+        (val) => (val === "" || val === null || val === undefined ? null : Number(val)),
+        z.number().min(112).max(155).nullable().optional(),
+      ),
+    serviceSuburbs: z
+      .preprocess((val) => {
+        if (Array.isArray(val)) return val.map(String);
+        if (typeof val === "string" && val.trim().startsWith("[")) {
+          try {
+            const parsed = JSON.parse(val);
+            return Array.isArray(parsed) ? parsed.map(String) : [];
+          } catch {
+            return [];
+          }
+        }
+        if (typeof val === "string" && val.trim().length > 0) {
+          return val.split(",").map((s) => s.trim());
+        }
+        return [];
+      }, z.array(z.string().trim().min(2).max(100)).max(50))
+      .transform((arr) => dedupeServiceSuburbs(arr))
+      .default([]),
+  })
+  .superRefine((data, ctx) => {
+    if (!isPostcodeValidForState(data.postcode, data.state)) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["postcode"],
+        message: `Postcode ${data.postcode} does not match ${data.state}`,
+      });
+    }
+  });
 
 /**
  * Admin "spin-off" form: transfer an existing branch out of its current

@@ -44,14 +44,23 @@ export async function updateLeadStatus(formData: FormData): Promise<void> {
     .maybeSingle();
 
   if (!lead) {
-    const { data: assignment } = await supabase
-      .from("lead_vendor_assignments")
-      .select("id, status")
-      .eq("lead_id", leadId)
-      .eq("organization_id", organizationId)
-      .maybeSingle();
+    const [{ data: assignment }, { data: shareRecord }] = await Promise.all([
+      supabase
+        .from("lead_vendor_assignments")
+        .select("id, status")
+        .eq("lead_id", leadId)
+        .eq("organization_id", organizationId)
+        .maybeSingle(),
+      supabase
+        .from("lead_shares")
+        .select("id, status")
+        .eq("lead_id", leadId)
+        .eq("recipient_organization_id", organizationId)
+        .neq("status", "revoked")
+        .maybeSingle(),
+    ]);
 
-    if (assignment) {
+    if (assignment || shareRecord) {
       const { data: assignedLead } = await supabase
         .from("leads")
         .select("id, status, vendor_id, customer_email, customer_name, vehicles(title), organizations(name)")
@@ -93,6 +102,20 @@ export async function updateLeadStatus(formData: FormData): Promise<void> {
 
   if (assignmentError) {
     throw new Error(`Failed to update assignment status: ${assignmentError.message}`);
+  }
+
+  // Sync isolated share status if this vendor received the lead via admin sharing
+  if (lead.vendor_id !== organizationId) {
+    const shareStatus = status === "lost" ? "closed" : status === "new" ? "viewed" : status;
+    await supabase
+      .from("lead_shares")
+      .update({
+        status: shareStatus,
+        updated_at: new Date().toISOString(),
+      })
+      .eq("lead_id", leadId)
+      .eq("recipient_organization_id", organizationId)
+      .neq("status", "revoked");
   }
 
   // Only update public.leads status if this organization is the primary vendor

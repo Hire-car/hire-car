@@ -79,6 +79,36 @@ export function EnquiryWidget({
   const [turnstileToken, setTurnstileToken] = useState("");
   const [licenseConfirmed, setLicenseConfirmed] = useState(false);
 
+  // Hydrate optional pickup/return/location query params forwarded from search cards
+  useEffect(() => {
+    let active = true;
+    Promise.resolve().then(() => {
+      if (!active) return;
+      try {
+        const params = new URLSearchParams(window.location.search);
+        const urlPickup = params.get("pickup");
+        const urlReturn = params.get("return");
+        const urlLocation = params.get("location");
+        if (urlPickup && /^\d{4}-\d{2}-\d{2}$/.test(urlPickup)) {
+          setStartDate((prev) => prev || urlPickup);
+        }
+        if (urlReturn && /^\d{4}-\d{2}-\d{2}$/.test(urlReturn)) {
+          setEndDate((prev) => prev || urlReturn);
+        }
+        if (urlLocation && urlLocation.trim()) {
+          setPickupCity((prev) =>
+            prev === (defaultCity || "") ? urlLocation.trim() : prev,
+          );
+        }
+      } catch {
+        // Ignore unavailable window.location in non-browser environments
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, [defaultCity]);
+
   // Client-side profile hydration for static/ISR cached pages
   useEffect(() => {
     if (userProfile?.name && userProfile?.email) return;

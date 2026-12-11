@@ -78,15 +78,8 @@ async function BranchesContent() {
         </div>
       </div>
 
-      <div className="rounded-2xl border border-slate-200 bg-white shadow-sm overflow-hidden">
-        <div className="border-b border-slate-100 px-6 py-5 bg-slate-50/50">
-          <h2 className="text-base font-semibold text-slate-900 flex items-center gap-2">
-            <Plus className="h-4.5 w-4.5 text-amber-500" />
-            Add New Branch
-          </h2>
-        </div>
-        
-        <BranchForm organizationId={organization.id} />
+      <div className="rounded-2xl border border-slate-200 bg-slate-50/50 p-5 sm:p-6 shadow-sm">
+        <BranchForm organizationId={organization.id} showHeader />
       </div>
     </>
   );

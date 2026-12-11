@@ -216,7 +216,7 @@ export default async function Home() {
               </p>
             </MotionScroll>
 
-            <MotionScroll variant="stagger-container" className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+            <MotionScroll variant="stagger-container" className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
               {featuredVehicles.map((vehicle) => (
                 <MotionScroll key={vehicle.id} variant="stagger-item">
                   <VehicleCard vehicle={vehicle} variant="featured" priority={false} />

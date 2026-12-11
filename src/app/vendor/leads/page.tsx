@@ -6,7 +6,7 @@ import { updateLeadStatus } from "./actions";
 import { RealtimeLeadsListener } from "@/components/realtime-leads-listener";
 import { cookies } from "next/headers";
 import { organizationHasFeature } from "@/lib/plan-features";
-import { MessageSquare, Mail, Phone, MapPin, Calendar, ChevronRight, Inbox } from "lucide-react";
+import { MessageSquare, Mail, Phone, MapPin, Calendar, ChevronRight, Inbox, Share2 } from "lucide-react";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { formatAustralianDateTime } from "@/lib/date-utils";
 
@@ -15,7 +15,7 @@ export const metadata = {
 };
 
 interface LeadsPageProps {
-  searchParams: Promise<{ status?: string; page?: string }>;
+  searchParams: Promise<{ status?: string; source?: string; page?: string }>;
 }
 
 const statusConfig = {
@@ -52,13 +52,15 @@ export default async function VendorLeadsPage({ searchParams }: LeadsPageProps) 
   }
 
   const statusFilter = params.status as "new" | "contacted" | "converted" | "lost" | undefined;
+  const sourceFilter = (params.source === "shared" || params.source === "direct" ? params.source : "all") as "all" | "shared" | "direct";
   const page = parseInt(params.page || "1", 10);
   const perPage = 20;
 
   const supabase = createAdminClient();
-  const [{ leads, total }, stats, { data: whatsappLeads }] = await Promise.all([
+  const [{ leads, total, sharedCount }, stats, { data: whatsappLeads }] = await Promise.all([
     getOrganizationLeads(selectedOrgId, user.id, {
       status: statusFilter,
+      source: sourceFilter,
       limit: perPage,
       offset: (page - 1) * perPage,
     }),
@@ -107,26 +109,40 @@ export default async function VendorLeadsPage({ searchParams }: LeadsPageProps) 
       </div>
 
       {/* Filter Pills */}
-      <div className="flex flex-wrap gap-2">
+      <div className="flex flex-wrap items-center gap-2">
         {[
-          { label: "All leads", value: undefined },
-          { label: "New", value: "new" as const },
-          { label: "Contacted", value: "contacted" as const },
-          { label: "Converted", value: "converted" as const },
-          { label: "Lost", value: "lost" as const },
-        ].map(({ label, value }) => (
-          <Link
-            key={label}
-            href={value ? `/vendor/leads?status=${value}` : `/vendor/leads`}
-            className={`rounded-full px-4 py-1.5 text-sm font-medium transition-all ${
-              statusFilter === value
-                ? "bg-slate-950 text-white shadow-sm"
-                : "border border-slate-200 bg-white text-slate-600 hover:border-slate-300 hover:bg-slate-50"
-            }`}
-          >
-            {label}
-          </Link>
-        ))}
+          { label: "All leads", status: undefined, source: "all" as const },
+          { label: `Shared Leads${sharedCount > 0 ? ` (${sharedCount})` : ""}`, status: undefined, source: "shared" as const },
+          { label: "New", status: "new" as const, source: "all" as const },
+          { label: "Contacted", status: "contacted" as const, source: "all" as const },
+          { label: "Converted", status: "converted" as const, source: "all" as const },
+          { label: "Lost", status: "lost" as const, source: "all" as const },
+        ].map(({ label, status, source }) => {
+          const isActive =
+            source === "shared"
+              ? sourceFilter === "shared"
+              : sourceFilter === "all" && statusFilter === status;
+          const href =
+            source === "shared"
+              ? "/vendor/leads?source=shared"
+              : status
+                ? `/vendor/leads?status=${status}`
+                : "/vendor/leads";
+          return (
+            <Link
+              key={label}
+              href={href}
+              className={`inline-flex items-center gap-1.5 rounded-full px-4 py-1.5 text-sm font-medium transition-all ${
+                isActive
+                  ? "bg-slate-950 text-white shadow-sm"
+                  : "border border-slate-200 bg-white text-slate-600 hover:border-slate-300 hover:bg-slate-50"
+              }`}
+            >
+              {source === "shared" && <Share2 className="h-3.5 w-3.5" />}
+              {label}
+            </Link>
+          );
+        })}
       </div>
 
       {/* WhatsApp Leads */}
@@ -184,6 +200,12 @@ export default async function VendorLeadsPage({ searchParams }: LeadsPageProps) 
                         <span className={`h-1.5 w-1.5 rounded-full ${sc.dot}`} />
                         {sc.label}
                       </span>
+                      {lead.sharedByAdmin && (
+                        <span className="inline-flex items-center gap-1 rounded-full border border-indigo-200 bg-indigo-50 px-2.5 py-0.5 text-xs font-semibold text-indigo-700">
+                          <Share2 className="h-3 w-3" />
+                          Shared Lead
+                        </span>
+                      )}
                       {lead.assignedViaLocation && (
                         <span className="inline-flex items-center gap-1 rounded-full border border-purple-200 bg-purple-50 px-2.5 py-0.5 text-xs font-semibold text-purple-700">
                           <MapPin className="h-3 w-3" />

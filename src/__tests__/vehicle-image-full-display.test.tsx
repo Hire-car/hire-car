@@ -60,11 +60,6 @@ describe("Global Vehicle Image System — Full-Image Display & Regression Protec
       expect(className).not.toContain("group-hover:scale");
     });
 
-    it("displays the exact imageCount on the photo badge and does not default to 1/1 when imageCount > 1", () => {
-      const { container } = render(<VehicleCard vehicle={mockVehicle} />);
-      expect(container.textContent).toContain("1/7");
-    });
-
     it("renders clean white product card containment container behind contained vehicle image", () => {
       const { container } = render(<VehicleCard vehicle={mockVehicle} />);
       const innerBox = container.querySelector(".bg-white.overflow-hidden");
@@ -73,10 +68,12 @@ describe("Global Vehicle Image System — Full-Image Display & Regression Protec
       expect(img?.getAttribute("class")).toContain("object-contain");
     });
 
-    it("safely displays 1/1 when imageCount is undefined or 1", () => {
-      const singleImgVehicle = { ...mockVehicle, imageCount: 1 };
-      const { container } = render(<VehicleCard vehicle={singleImgVehicle} />);
-      expect(container.textContent).toContain("1/1");
+    it("renders favourite heart button without interfering with vehicle photo containment", () => {
+      const { container } = render(<VehicleCard vehicle={mockVehicle} />);
+      const heartBtn = container.querySelector("button[aria-label='Save vehicle']");
+      expect(heartBtn).not.toBeNull();
+      const img = container.querySelector("img[alt='2022 Toyota Hiace Commuter 12-Seater']");
+      expect(img?.getAttribute("class")).toContain("object-contain");
     });
   });
 
@@ -191,17 +188,14 @@ describe("Global Vehicle Image System — Full-Image Display & Regression Protec
     });
   });
 
-  describe("5. Non-Vehicle Media Protection Check", () => {
-    it("vendor logo continues to use circular avatar styling without interference", () => {
-      const vehicleWithLogo = {
-        ...mockVehicle,
-        vendorLogoUrl: "https://example.com/logos/tas-rental-logo.png",
-      };
-      const { container } = render(<VehicleCard vehicle={vehicleWithLogo} />);
-      const logoImg = container.querySelector("img[alt='TAS Car Rental']");
-      expect(logoImg).not.toBeNull();
-      const className = logoImg?.getAttribute("class") || "";
-      expect(className).toContain("rounded-full");
+  describe("5. List Variant Full-Image Containment Check", () => {
+    it("list variant renders vehicle image with object-contain and never object-cover", () => {
+      const { container } = render(<VehicleCard vehicle={mockVehicle} variant="list" />);
+      const img = container.querySelector("img[alt='2022 Toyota Hiace Commuter 12-Seater']");
+      expect(img).not.toBeNull();
+      const className = img?.getAttribute("class") || "";
+      expect(className).toContain("object-contain");
+      expect(className).not.toContain("object-cover");
     });
   });
 

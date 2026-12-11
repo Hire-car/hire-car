@@ -12,6 +12,9 @@ export type Vehicle = {
   year: number;
   city: string;
   state: string;
+  suburb?: string | null;
+  postcode?: string | null;
+  serviceSuburbs?: string[];
   pricePerDayAud: number;
   seats: number;
   fuel: string;
