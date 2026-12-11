@@ -88,7 +88,8 @@ export function SearchClient({
   const router = useRouter();
   const searchParams = useSearchParams();
   const resultsTopRef = useRef<HTMLDivElement>(null);
-  const isFirstRender = useRef(true);
+  const lastAppliedUrlKey = useRef<string>(searchParams.toString());
+  const isFirstFetchEffect = useRef(true);
 
   const [isLoading, setIsLoading] = useState(false);
   const [vehicles, setVehicles] = useState<Vehicle[]>(initialVehicles);
@@ -149,8 +150,11 @@ export function SearchClient({
     [],
   );
 
-  // Sync filters state when URL searchParams change (e.g. search bar submission)
+  // Sync filters state only when URL searchParams actually change (avoids redundant initial fetch after SSR)
   useEffect(() => {
+    const nextUrlKey = searchParams.toString();
+    if (nextUrlKey === lastAppliedUrlKey.current) return;
+    lastAppliedUrlKey.current = nextUrlKey;
     setFilters(parseFiltersFromSearchParams((k) => searchParams.get(k)));
     const urlPage = Number(searchParams.get("page") || 1);
     setPage(Number.isFinite(urlPage) && urlPage >= 1 ? urlPage : 1);
@@ -158,8 +162,8 @@ export function SearchClient({
 
   // Run search whenever filters, page, or sort change (skip redundant initial mount fetch since SSR already hydrated)
   useEffect(() => {
-    if (isFirstRender.current) {
-      isFirstRender.current = false;
+    if (isFirstFetchEffect.current) {
+      isFirstFetchEffect.current = false;
       return;
     }
     fetchVehicles(filters, page, sortBy, queryText);
@@ -514,7 +518,7 @@ export function SearchClient({
 
               <div className="flex items-center gap-2.5 pr-1">
                 {/* Sort Dropdown */}
-                <div className="relative z-40">
+                <div className="relative z-20">
                   <button
                     type="button"
                     onClick={() => setIsSortOpen(!isSortOpen)}
@@ -616,7 +620,7 @@ export function SearchClient({
                 <div className="inline-flex h-16 w-16 items-center justify-center rounded-full bg-orange-50 border border-orange-100 mb-5">
                   <MapPin className="h-7 w-7 text-[#ea580c]" />
                 </div>
-                <h3 className="text-xl font-bold text-slate-900 mb-2">
+                <h3 className="!text-xl !font-bold !leading-snug text-slate-900 mb-2">
                   No vehicles match your filters
                 </h3>
                 <p className="text-slate-500 max-w-md mx-auto mb-6 text-sm">

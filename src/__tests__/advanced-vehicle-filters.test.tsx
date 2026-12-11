@@ -360,4 +360,34 @@ describe("Feature 1 & 2.F — Advanced Vehicle Filter Engine & Service-Area Matc
     const lastCall = onFilterChange.mock.calls[onFilterChange.mock.calls.length - 1][0];
     expect(lastCall.minPrice).toBeLessThanOrEqual(500);
   });
+
+  it("FilterSidebar dynamically renders extra real inventory categories (e.g. Sports, Wagon) with live counts", () => {
+    const onFilterChange = vi.fn();
+    const facets = {
+      ...computeFacetCounts(inventory, {}),
+      category: {
+        Sedan: 1,
+        SUV: 2,
+        Sports: 2,
+        Wagon: 1,
+      },
+    };
+
+    const { getByText } = render(
+      <FilterSidebar
+        currentFilters={{}}
+        onFilterChange={onFilterChange}
+        totalResults={6}
+        facetCounts={facets}
+      />,
+    );
+
+    expect(getByText("Sports")).toBeTruthy();
+    expect(getByText("Wagon")).toBeTruthy();
+
+    fireEvent.click(getByText("Sports"));
+    expect(onFilterChange).toHaveBeenCalledWith(
+      expect.objectContaining({ categories: ["Sports"] }),
+    );
+  });
 });

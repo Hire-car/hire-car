@@ -42,7 +42,7 @@ export interface ShareLeadResult {
  */
 export async function getEligibleVendorsForSharing(): Promise<EligibleVendorOption[]> {
   const supabase = createAdminClient();
-  const { data, error } = await supabase
+  let { data, error } = await supabase
     .from("organizations")
     .select(
       `
@@ -57,6 +57,29 @@ export async function getEligibleVendorsForSharing(): Promise<EligibleVendorOpti
     )
     .eq("status", "approved")
     .order("name", { ascending: true });
+
+  if (
+    error &&
+    (error.code === "42703" || error.code === "PGRST204" || error.message.includes("suburb"))
+  ) {
+    const legacyRes = await supabase
+      .from("organizations")
+      .select(
+        `
+        id,
+        name,
+        abn,
+        billing_email,
+        phone,
+        status,
+        branches(city, state, status)
+      `,
+      )
+      .eq("status", "approved")
+      .order("name", { ascending: true });
+    data = legacyRes.data as typeof data;
+    error = legacyRes.error;
+  }
 
   if (error || !data) {
     if (error) {
@@ -231,11 +254,22 @@ export async function shareLeadWithVendorsCore(params: {
   );
 
   // 3. Check existing active shares to prevent duplicate shares
-  const { data: existingShares } = await supabase
+  const { data: existingShares, error: existingSharesErr } = await supabase
     .from("lead_shares")
     .select("recipient_organization_id, status")
     .eq("lead_id", leadId)
     .neq("status", "revoked");
+
+  if (
+    existingSharesErr &&
+    (existingSharesErr.code === "42P01" ||
+      existingSharesErr.code === "PGRST205" ||
+      existingSharesErr.message.includes("lead_shares"))
+  ) {
+    throw new Error(
+      "Lead sharing requires the public.lead_shares database table, which is not yet present in the current database schema.",
+    );
+  }
 
   const alreadySharedIds = new Set(
     (existingShares ?? []).map((s) => s.recipient_organization_id),
@@ -295,6 +329,15 @@ export async function shareLeadWithVendorsCore(params: {
       if (shareErr.code === "23505") {
         skippedDuplicates.push(org.name);
         continue;
+      }
+      if (
+        shareErr.code === "42P01" ||
+        shareErr.code === "PGRST205" ||
+        shareErr.message.includes("lead_shares")
+      ) {
+        throw new Error(
+          "Lead sharing requires the public.lead_shares database table, which is not yet present in the current database schema.",
+        );
       }
       throw new Error(`Failed to share lead with ${org.name}: ${shareErr.message}`);
     }

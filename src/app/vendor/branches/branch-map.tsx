@@ -72,7 +72,7 @@ export function BranchLocationMap({
         const ty = center.y + dy;
         tiles.push({
           key: `${zoom}-${tx}-${ty}`,
-          url: `https://tile.openstreetmap.org/${zoom}/${tx}/${ty}.png`,
+          url: `https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/${zoom}/${ty}/${tx}`,
           dx,
           dy,
         });
@@ -110,7 +110,7 @@ export function BranchLocationMap({
       <div className="flex items-center justify-between px-5 py-4 border-b border-slate-100">
         <div className="flex items-center gap-2">
           <MapPin className="h-4.5 w-4.5 text-slate-700" />
-          <h3 className="text-base font-bold text-slate-900">Branch Location</h3>
+          <h3 className="!text-base !font-bold !leading-snug text-slate-900">Branch Location</h3>
         </div>
         {postcode && (
           <span className="text-xs font-medium text-slate-500">
@@ -141,7 +141,7 @@ export function BranchLocationMap({
             <rect x="260" y="20" width="90" height="35" rx="8" fill="#d9ead3" />
           </svg>
 
-          {/* OpenStreetMap Slippy Tile Layer (zero API key, graceful error fallback) */}
+          {/* Esri World Street Map Slippy Tile Layer (zero API key, graceful SVG fallback) */}
           {!tilesFailed && (
             <div
               className="absolute left-1/2 top-1/2 pointer-events-none"
@@ -162,7 +162,7 @@ export function BranchLocationMap({
                   loading="lazy"
                   referrerPolicy="no-referrer"
                   onError={() => setTilesFailed(true)}
-                  className="absolute block h-[256px] w-[256px] opacity-90"
+                  className="absolute block h-[256px] w-[256px] opacity-95"
                   style={{
                     left: (tile.dx + 1) * 256,
                     top: (tile.dy + 1) * 256,
@@ -227,7 +227,7 @@ export function BranchLocationMap({
         </div>
         <p className="mt-2 text-[11px] text-slate-400 flex items-center justify-between">
           <span>Visual preview — search matches your selected service-area suburbs</span>
-          <span>© OpenStreetMap</span>
+          <span>Map © Esri</span>
         </p>
       </div>
     </div>

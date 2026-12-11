@@ -466,7 +466,7 @@ export function BranchForm({
             <Store className="h-5 w-5" />
           </div>
           <div>
-            <h2 className="text-xl font-bold text-slate-900">
+            <h2 className="!text-xl !font-bold !leading-tight text-slate-900">
               {branch ? "Edit Branch" : "Add New Branch"}
             </h2>
             <p className="text-sm text-slate-500">
@@ -503,7 +503,7 @@ export function BranchForm({
           <section className="rounded-2xl border border-slate-200 bg-white shadow-sm overflow-visible">
             <div className="flex items-center gap-2.5 px-6 py-4 border-b border-slate-100">
               <Store className="h-4.5 w-4.5 text-slate-700" />
-              <h3 className="text-base font-bold text-slate-900">Branch Details</h3>
+              <h3 className="!text-base !font-bold !leading-snug text-slate-900">Branch Details</h3>
             </div>
 
             <div className="p-6 space-y-5">
@@ -799,7 +799,7 @@ export function BranchForm({
           <section className="rounded-2xl border border-slate-200 bg-white shadow-sm overflow-visible">
             <div className="flex items-center gap-2.5 px-6 py-4 border-b border-slate-100">
               <MapPin className="h-4.5 w-4.5 text-slate-700" />
-              <h3 className="text-base font-bold text-slate-900">Service Area</h3>
+              <h3 className="!text-base !font-bold !leading-snug text-slate-900">Service Area</h3>
             </div>
 
             <div className="p-6 space-y-5">
@@ -860,7 +860,7 @@ export function BranchForm({
                         ? "Search and add suburbs (e.g. Saint Marys, St Clair)..."
                         : "Add another suburb..."
                     }
-                    className="flex-1 min-w-[140px] bg-transparent px-1.5 py-0.5 text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none"
+                    className="flex-1 min-w-[140px] bg-transparent px-1.5 py-0.5 text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none !outline-none"
                   />
                   <ChevronDown className="h-4 w-4 text-slate-400 shrink-0 mr-1" />
                 </div>
@@ -966,7 +966,7 @@ export function BranchForm({
           <section className="rounded-2xl border border-slate-200 bg-white shadow-sm overflow-hidden">
             <div className="flex items-center gap-2 px-5 py-4 border-b border-slate-100">
               <Store className="h-4.5 w-4.5 text-slate-700" />
-              <h3 className="text-base font-bold text-slate-900">Branch Summary</h3>
+              <h3 className="!text-base !font-bold !leading-snug text-slate-900">Branch Summary</h3>
             </div>
             <dl className="p-5 space-y-3.5 text-sm">
               <div className="flex items-start justify-between gap-4">
@@ -1004,7 +1004,7 @@ export function BranchForm({
           <section className="rounded-2xl border border-sky-200/80 bg-sky-50/70 p-5 space-y-3">
             <div className="flex items-center gap-2 text-slate-900">
               <Info className="h-4.5 w-4.5 text-sky-600 shrink-0" />
-              <h3 className="text-sm font-bold">Tips for better visibility</h3>
+              <h3 className="!text-sm !font-bold !leading-snug">Tips for better visibility</h3>
             </div>
             <ul className="space-y-2 text-xs text-slate-700">
               {[

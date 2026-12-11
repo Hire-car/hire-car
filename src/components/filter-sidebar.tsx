@@ -487,7 +487,29 @@ export function FilterSidebar({
   const allAustraliaCount =
     typeof facetCounts?.allAustralia === "number" ? facetCounts.allAustralia : totalResults;
   const stateFacet = (facetCounts?.state ?? {}) as Record<string, number>;
-  const categoryFacet = (facetCounts?.category ?? {}) as Record<string, number>;
+  const categoryFacet = useMemo(
+    () => (facetCounts?.category ?? {}) as Record<string, number>,
+    [facetCounts?.category],
+  );
+  const vehicleTypeCards = useMemo(() => {
+    const primaryList: Array<{ value: string; label: string }> = [
+      ...PRIMARY_VEHICLE_TYPE_OPTIONS,
+    ];
+    const primaryKeys = new Set(primaryList.map((c) => c.value.toLowerCase()));
+    const extraFromInventory = Object.entries(categoryFacet)
+      .filter(([cat, count]) => count > 0 && !primaryKeys.has(cat.toLowerCase()))
+      .map(([cat]) => ({ value: cat, label: cat }));
+    // Also keep any currently selected non-primary category visible
+    for (const sel of normalized.categories) {
+      if (
+        !primaryKeys.has(sel.toLowerCase()) &&
+        !extraFromInventory.some((e) => e.value.toLowerCase() === sel.toLowerCase())
+      ) {
+        extraFromInventory.push({ value: sel, label: sel });
+      }
+    }
+    return [...primaryList, ...extraFromInventory];
+  }, [categoryFacet, normalized.categories]);
   const rentalFacet = (facetCounts?.rentalPeriod ?? {}) as Record<string, number>;
   const seatsFacet = (facetCounts?.seats ?? {}) as Record<string, number>;
   const transmissionFacet = (facetCounts?.transmission ?? {}) as Record<string, number>;
@@ -619,7 +641,7 @@ export function FilterSidebar({
               }}
               placeholder="Search suburb, city, postcode or state"
               aria-label="Search suburb, city, postcode or state"
-              className="w-full rounded-lg border border-slate-200 bg-white pl-8.5 pr-8 py-2 text-xs text-slate-900 placeholder:text-slate-400 focus:border-[#ea580c] focus:outline-none focus:ring-2 focus:ring-[#ea580c]/20"
+              className="w-full rounded-lg border border-slate-200 bg-white pl-9 pr-8 py-2 text-xs text-slate-900 placeholder:text-slate-400 focus:border-[#ea580c] focus:outline-none focus:ring-2 focus:ring-[#ea580c]/20"
             />
             {remoteLoading && (
               <Loader2 className="absolute right-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 animate-spin text-slate-400" />
@@ -738,7 +760,7 @@ export function FilterSidebar({
             <span className="text-[9px] text-slate-400">({totalCategoryCount})</span>
           </button>
 
-          {PRIMARY_VEHICLE_TYPE_OPTIONS.map((cat) => {
+          {vehicleTypeCards.map((cat) => {
             const active = normalized.categories.some(
               (c) => c.toLowerCase() === cat.value.toLowerCase(),
             );
@@ -1230,7 +1252,7 @@ export function FilterSidebar({
         <div className="shrink-0 flex items-center justify-between px-4 py-3.5 border-b border-slate-100">
           <div>
             <div className="flex items-center gap-2">
-              <h2 className="text-lg font-bold text-slate-900">Filters</h2>
+              <h2 className="!text-lg !font-bold !leading-tight text-slate-900">Filters</h2>
               {activeCount > 0 && (
                 <span className="rounded-full bg-[#ea580c] px-2 py-0.5 text-[11px] font-bold text-white">
                   {activeCount} active

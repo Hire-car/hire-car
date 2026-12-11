@@ -142,7 +142,7 @@ export function LeadSharingHistoryDialog({
           {/* Lead Sharing History Table */}
           <div className="space-y-2.5">
             <div className="flex items-center justify-between">
-              <h3 className="text-sm font-bold text-slate-900">
+              <h3 className="!text-sm !font-bold !leading-snug text-slate-900">
                 Lead Sharing History ({history.length})
               </h3>
               {isLoading && (

@@ -40,6 +40,7 @@ const dbState = {
   lead_events: [] as Array<Record<string, unknown>>,
   leadsInsertCalled: false,
   leadsUpdateCalled: false,
+  simulateMissingLeadSharesTable: false,
 };
 
 function createMockSupabase() {
@@ -81,6 +82,25 @@ function createMockSupabase() {
       }
 
       if (table === "lead_shares") {
+        if (dbState.simulateMissingLeadSharesTable) {
+          const missingErr = {
+            code: "42P01",
+            message: 'relation "public.lead_shares" does not exist',
+          };
+          return {
+            select: () => ({
+              eq: () => ({
+                neq: () => Promise.resolve({ data: null, error: missingErr }),
+                order: () => Promise.resolve({ data: null, error: missingErr }),
+              }),
+            }),
+            insert: () => ({
+              select: () => ({
+                single: async () => ({ data: null, error: missingErr }),
+              }),
+            }),
+          };
+        }
         return {
           select: () => ({
             eq: (_col: string, leadId: string) => ({
@@ -223,6 +243,7 @@ describe("Feature 4 — Admin Lead Sharing, History & Security", () => {
     dbState.lead_events = [];
     dbState.leadsInsertCalled = false;
     dbState.leadsUpdateCalled = false;
+    dbState.simulateMissingLeadSharesTable = false;
 
     dbState.leads.set(LEAD_ID, {
       id: LEAD_ID,
@@ -439,5 +460,19 @@ describe("Feature 4 — Admin Lead Sharing, History & Security", () => {
     expect(getByText("Confirm Lead Sharing")).toBeTruthy();
     expect(getByText("Selected Recipient Vendors (1)")).toBeTruthy();
     expect(getByText("Confirm & Share Lead")).toBeTruthy();
+  });
+
+  it("reports an explicit schema dependency error (never fakes persistence) when public.lead_shares is missing", async () => {
+    dbState.simulateMissingLeadSharesTable = true;
+    await expect(
+      shareLeadWithVendorsCore({
+        leadId: LEAD_ID,
+        recipientOrganizationIds: [VENDOR_B_ID],
+        adminUserId: ADMIN_ID,
+      }),
+    ).rejects.toThrow(/public\.lead_shares/i);
+    expect(dbState.lead_shares).toHaveLength(0);
+    expect(dbState.lead_vendor_assignments).toHaveLength(0);
+    expect(sendLeadAlertMock).not.toHaveBeenCalled();
   });
 });

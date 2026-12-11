@@ -177,16 +177,41 @@ export function invalidateVendorMetrics(organizationId: string, userId?: string)
 export async function fetchVendorContextFromDb(userId: string): Promise<VendorContext> {
   const supabase = createAdminClient();
 
-  const { data, error } = await supabase
-    .from("organization_members")
-    .select(`
+  const fullSelect = `
       role,
       organizations (
         id, name, slug, status, abn,
         branches (id, name, city, state, suburb, postcode, address, status, phone, whatsapp, latitude, longitude, service_suburbs)
       )
-    `)
+    `;
+  const legacySelect = `
+      role,
+      organizations (
+        id, name, slug, status, abn,
+        branches (id, name, city, state, address, status, phone, whatsapp)
+      )
+    `;
+
+  let { data, error } = await supabase
+    .from("organization_members")
+    .select(fullSelect)
     .eq("user_id", userId);
+
+  if (
+    error &&
+    (error.code === "42703" ||
+      error.code === "PGRST204" ||
+      error.message.includes("suburb") ||
+      error.message.includes("postcode") ||
+      error.message.includes("service_suburbs"))
+  ) {
+    const legacyRes = await supabase
+      .from("organization_members")
+      .select(legacySelect)
+      .eq("user_id", userId);
+    data = legacyRes.data as typeof data;
+    error = legacyRes.error;
+  }
 
   if (error) {
     return {

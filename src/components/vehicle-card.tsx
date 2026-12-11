@@ -134,9 +134,9 @@ export function VehicleCard({
             </div>
 
             <Link href={detailHref} className="block">
-              <h3 className="text-lg font-bold tracking-tight text-slate-950 hover:text-[#ea580c] transition-colors line-clamp-1">
+              <div className="!text-lg !font-bold !leading-snug tracking-tight text-slate-950 hover:text-[#ea580c] transition-colors line-clamp-1">
                 {displayTitle}
-              </h3>
+              </div>
             </Link>
 
             {locationLabel && (
@@ -150,7 +150,7 @@ export function VehicleCard({
           <div className="flex items-center justify-end pt-1">
             <Link
               href={availabilityHref}
-              className="w-full sm:w-auto inline-flex items-center justify-center gap-1.5 rounded-xl bg-[#FF5500] hover:bg-[#E64C00] px-6 py-2.5 text-sm font-bold text-white shadow-xs transition-colors group/btn"
+              className="w-full sm:w-auto inline-flex items-center justify-center gap-1.5 rounded-xl bg-[#ea580c] hover:bg-[#c2410c] px-6 py-2.5 text-sm font-bold text-white shadow-sm transition-colors group/btn"
             >
               Check Availability
               <ArrowRight className="h-4 w-4 transition-transform group-hover/btn:translate-x-0.5" />
@@ -183,11 +183,11 @@ export function VehicleCard({
         </Link>
 
         {/* Top Right: Favourite Heart Button */}
-        <div className="absolute top-2.5 right-2.5 z-20">
+        <div className="absolute top-3 right-3 z-20">
           <SavedVehicleButton
             vehicleId={vehicle.id}
             initialSaved={saved}
-            className="h-8 w-8 bg-white/95 border-slate-200/80 shadow-xs"
+            className="!h-9 !w-9 !min-h-0 !min-w-0 bg-white/95 border-slate-200/80 shadow-sm"
           />
         </div>
       </div>
@@ -231,9 +231,9 @@ export function VehicleCard({
 
         {/* Vehicle Title (Year + Make + Model) */}
         <Link href={detailHref} className="block">
-          <h3 className="text-[15px] sm:text-base font-bold tracking-tight text-slate-950 hover:text-[#ea580c] transition-colors line-clamp-1">
+          <div className="!text-[15px] sm:!text-[16px] !font-bold !leading-snug tracking-tight text-slate-950 hover:text-[#ea580c] transition-colors line-clamp-1">
             {displayTitle}
-          </h3>
+          </div>
         </Link>
 
         {/* Branch Suburb & State */}
@@ -247,7 +247,7 @@ export function VehicleCard({
         {/* Prominent Orange Check Availability CTA */}
         <Link
           href={availabilityHref}
-          className="mt-auto w-full flex items-center justify-center gap-1.5 rounded-xl bg-[#FF5500] hover:bg-[#E64C00] text-white py-2.5 px-4 font-bold text-sm shadow-xs transition-colors group/btn"
+          className="mt-auto w-full flex items-center justify-center gap-1.5 rounded-xl bg-[#ea580c] hover:bg-[#c2410c] text-white py-2.5 px-4 font-bold text-sm shadow-sm transition-colors group/btn"
         >
           Check Availability
           <ArrowRight className="h-4 w-4 transition-transform group-hover/btn:translate-x-0.5" />

@@ -104,43 +104,61 @@ export const getCachedSimilarVehicles = unstable_cache(
   ): Promise<Vehicle[]> {
     const supabase = createAdminClient();
 
-    // First try: same city + same category (most relevant)
-    const { data: byCategoryData } = await supabase
-      .from("vehicles")
-      .select(`
+    const runSimilarQuery = async (
+      filterCol: "category" | "make",
+      filterVal: string,
+      limitCount: number,
+    ) => {
+      const selectWithSuburb = `
         id, slug, title, make, model, year, seats, fuel, transmission, category,
         price_per_day_aud, weekly_rate_aud, status, instant_book,
         organizations!inner(name, slug),
         branches!inner(name, city, state, suburb, status),
         vehicle_images(storage_path, approved, sort_order)
-      `)
-      .eq("status", "approved")
-      .ilike("branches.city", city)
-      .eq("category", category)
-      .neq("id", currentVehicleId)
-      .limit(4);
+      `;
+      const selectLegacy = `
+        id, slug, title, make, model, year, seats, fuel, transmission, category,
+        price_per_day_aud, weekly_rate_aud, status, instant_book,
+        organizations!inner(name, slug),
+        branches!inner(name, city, state, status),
+        vehicle_images(storage_path, approved, sort_order)
+      `;
 
-    let data = byCategoryData ?? [];
+      let res = await supabase
+        .from("vehicles")
+        .select(selectWithSuburb)
+        .eq("status", "approved")
+        .ilike("branches.city", city)
+        .eq(filterCol, filterVal)
+        .neq("id", currentVehicleId)
+        .limit(limitCount);
+
+      if (
+        res.error &&
+        (res.error.code === "42703" ||
+          res.error.code === "PGRST204" ||
+          res.error.message.includes("suburb"))
+      ) {
+        res = (await supabase
+          .from("vehicles")
+          .select(selectLegacy)
+          .eq("status", "approved")
+          .ilike("branches.city", city)
+          .eq(filterCol, filterVal)
+          .neq("id", currentVehicleId)
+          .limit(limitCount)) as typeof res;
+      }
+      return res.data ?? [];
+    };
+
+    // First try: same city + same category (most relevant)
+    let data = await runSimilarQuery("category", category, 4);
 
     // Top up with same make if fewer than 4 results
     if (data.length < 4) {
       const existingIds = new Set([currentVehicleId, ...data.map((v) => v.id)]);
-      const { data: byMakeData } = await supabase
-        .from("vehicles")
-        .select(`
-          id, slug, title, make, model, year, seats, fuel, transmission, category,
-          price_per_day_aud, weekly_rate_aud, status, instant_book,
-          organizations!inner(name, slug),
-          branches!inner(name, city, state, suburb, status),
-          vehicle_images(storage_path, approved, sort_order)
-        `)
-        .eq("status", "approved")
-        .ilike("branches.city", city)
-        .eq("make", make)
-        .neq("id", currentVehicleId)
-        .limit(4 - data.length);
-
-      const extras = (byMakeData ?? []).filter((v) => !existingIds.has(v.id));
+      const byMakeData = await runSimilarQuery("make", make, 4 - data.length);
+      const extras = byMakeData.filter((v) => !existingIds.has(v.id));
       data = [...data, ...extras];
     }
 

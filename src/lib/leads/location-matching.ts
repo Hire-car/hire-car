@@ -161,7 +161,8 @@ export async function findEligibleVendorsForLocation(
   const targetMetro = resolveMetropolitanArea(normalizedCity);
 
   // Query branches matching city, suburb, postcode, or service areas
-  const branchQuery = supabase
+  // Gracefully falls back to legacy branch columns if service-area migration is not yet applied
+  let { data: branches, error } = await supabase
     .from("branches")
     .select(`
       organization_id,
@@ -177,7 +178,29 @@ export async function findEligibleVendorsForLocation(
     `)
     .eq("status", "approved");
 
-  const { data: branches, error } = await branchQuery;
+  if (
+    error &&
+    (error.code === "42703" ||
+      error.code === "PGRST204" ||
+      error.message.includes("suburb") ||
+      error.message.includes("postcode") ||
+      error.message.includes("service_suburbs"))
+  ) {
+    const legacyRes = await supabase
+      .from("branches")
+      .select(`
+        organization_id,
+        name,
+        city,
+        state,
+        address,
+        status,
+        organizations!inner(id, name, status)
+      `)
+      .eq("status", "approved");
+    branches = legacyRes.data as typeof branches;
+    error = legacyRes.error;
+  }
 
   if (error || !branches) {
     if (error) {

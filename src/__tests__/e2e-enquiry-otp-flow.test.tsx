@@ -17,6 +17,12 @@ vi.mock("@marsidev/react-turnstile", () => ({
   Turnstile: () => <div data-testid="mock-turnstile" />,
 }));
 
+function futureIsoDate(daysAhead: number): string {
+  const date = new Date();
+  date.setUTCDate(date.getUTCDate() + daysAhead);
+  return date.toISOString().split("T")[0];
+}
+
 describe("End-to-End Customer Enquiry Workflow (Direct Access without OTP)", () => {
   beforeEach(() => {
     cleanup();
@@ -82,12 +88,12 @@ describe("End-to-End Customer Enquiry Workflow (Direct Access without OTP)", () 
     fireEvent.change(cityInput, { target: { value: "Sydney" } });
     fireEvent.click(licenseCheckbox);
 
-    // Set dates
+    // Set future dates relative to today so HTML5 min={today} validation stays valid
     const dateInputs = screen.getAllByDisplayValue("");
     const startDateInput = dateInputs[0];
     const endDateInput = dateInputs[1];
-    fireEvent.change(startDateInput, { target: { value: "2026-12-01" } });
-    fireEvent.change(endDateInput, { target: { value: "2026-12-05" } });
+    fireEvent.change(startDateInput, { target: { value: futureIsoDate(5) } });
+    fireEvent.change(endDateInput, { target: { value: futureIsoDate(9) } });
 
     // Submit form
     const submitBtn = screen.getByRole("button", { name: /request to book/i });
@@ -132,12 +138,12 @@ describe("End-to-End Customer Enquiry Workflow (Direct Access without OTP)", () 
     fireEvent.change(cityInput, { target: { value: "Sydney" } });
     fireEvent.click(licenseCheckbox);
 
-    // Set dates
+    // Set future dates relative to today so HTML5 min={today} validation stays valid
     const dateInputs = screen.getAllByDisplayValue("");
     const startDateInput = dateInputs[0];
     const endDateInput = dateInputs[1];
-    fireEvent.change(startDateInput, { target: { value: "2026-12-10" } });
-    fireEvent.change(endDateInput, { target: { value: "2026-12-15" } });
+    fireEvent.change(startDateInput, { target: { value: futureIsoDate(10) } });
+    fireEvent.change(endDateInput, { target: { value: futureIsoDate(15) } });
 
     // Submit form
     const submitBtn = screen.getByRole("button", { name: /request to book/i });

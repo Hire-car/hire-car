@@ -151,6 +151,18 @@ export async function createBranch(prevState: any, formData: FormData) {
       .single();
 
     if (error) {
+      if (
+        error.code === "42703" ||
+        error.code === "PGRST204" ||
+        error.message.includes("suburb") ||
+        error.message.includes("postcode") ||
+        error.message.includes("service_suburbs")
+      ) {
+        return {
+          error:
+            "Saving branch suburb, postcode, and service areas requires database columns (branches.suburb, branches.postcode, branches.service_suburbs, and public.branch_service_areas) that are not yet present in the current database schema.",
+        };
+      }
       return { error: error.message };
     }
 
@@ -249,6 +261,18 @@ export async function updateBranch(prevState: any, formData: FormData) {
       .eq("organization_id", organizationId);
 
     if (error) {
+      if (
+        error.code === "42703" ||
+        error.code === "PGRST204" ||
+        error.message.includes("suburb") ||
+        error.message.includes("postcode") ||
+        error.message.includes("service_suburbs")
+      ) {
+        return {
+          error:
+            "Saving branch suburb, postcode, and service areas requires database columns (branches.suburb, branches.postcode, branches.service_suburbs, and public.branch_service_areas) that are not yet present in the current database schema.",
+        };
+      }
       return { error: error.message };
     }
 

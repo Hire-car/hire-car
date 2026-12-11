@@ -154,6 +154,15 @@ describe("Feature 2 — Vendor Branch Schema Validation & Multi-Suburb Service A
       fireEvent.click(zoomIn);
       fireEvent.click(zoomOut);
 
+      // Map tiles use Esri World Street Map (no blocked tile.openstreetmap.org / API-key tiles)
+      const mapImages = Array.from(document.querySelectorAll("img"));
+      expect(mapImages.length).toBeGreaterThan(0);
+      expect(
+        mapImages.every((img) =>
+          img.getAttribute("src")?.startsWith("https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/"),
+        ),
+      ).toBe(true);
+
       // Verify Update Branch button present
       expect(queryByText("Update Branch")).toBeTruthy();
     });
