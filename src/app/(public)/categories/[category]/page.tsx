@@ -25,6 +25,7 @@ import { getIndexableSitemapUrls } from "@/lib/seo/discovery";
 import { getCategoryFaqs } from "@/lib/seo/category-faqs";
 import { Car, MapPin, ChevronDown } from "lucide-react";
 import { LuxuryCategoryContent } from "@/components/seo/luxury-category-content";
+import { PeopleMoverCategoryContent } from "@/components/seo/people-mover-category-content";
 
 
 export const revalidate = 3600;
@@ -48,16 +49,23 @@ export async function generateMetadata({
   const { total } = await searchVehicles("", { category }, { page: 1, perPage: 1 });
 
   const defaultTitle = categoryNationalTitle(category);
-  const metaTitle = category === "Luxury" 
-    ? "Luxury Car Rentals In Australia | Hire Mercedes, BMW & Premium Cars" 
-    : defaultTitle;
+  const metaTitle =
+    category === "Luxury"
+      ? "Luxury Car Rentals In Australia | Hire Mercedes, BMW & Premium Cars"
+      : category === "People mover"
+        ? "People Mover Car Hire in Australia – Find the Right Vehicle for Your Group"
+        : defaultTitle;
+  const metaDescription =
+    category === "People mover"
+      ? "Looking for People Mover Car Hire in Australia? Find 8-seater people movers and 12-seater minibuses from local car hire operators across Sydney, Melbourne, Brisbane, Perth and Australia-wide."
+      : categoryNationalDescription(category, total);
 
   return {
     title: metaTitle,
-    description: categoryNationalDescription(category, total),
+    description: metaDescription,
     openGraph: {
-      title: defaultTitle,
-      description: categoryNationalDescription(category, total),
+      title: category === "People mover" ? metaTitle : defaultTitle,
+      description: metaDescription,
     },
     alternates: { canonical: `/categories/${categorySlug}` },
     robots: categoryNationalRobots(total),
@@ -116,14 +124,18 @@ export default async function CategoryPage({
               <span className="text-white font-medium">{category}</span>
             </nav>
             <h1 className="text-4xl font-black text-white sm:text-5xl">
-              {category === "Luxury" 
+              {category === "Luxury"
                 ? "Luxury car hire in Australia"
-                : `${category} car hire Australia`}
+                : category === "People mover"
+                  ? "People Mover Car Hire in Australia – Find the Right Vehicle for Your Group"
+                  : `${category} car hire Australia`}
             </h1>
             <p className="mt-3 text-slate-300 max-w-2xl">
               {category === "Luxury"
                 ? "Compare the cheapest luxury car rental deals and enjoy a memorable journey with safe drive experience."
-                : categoryNationalDescription(category, total)}
+                : category === "People mover"
+                  ? "Find spacious 8-seater people movers and 12-seater minibuses from local car hire operators across Australia for family holidays, group travel, airport transfers and business trips."
+                  : categoryNationalDescription(category, total)}
             </p>
           </div>
         </section>
@@ -171,11 +183,19 @@ export default async function CategoryPage({
           </section>
         )}
 
+        {category === "People mover" && (
+          <section className="bg-white border-t border-slate-200">
+            <PeopleMoverCategoryContent />
+          </section>
+        )}
+
         {/* FAQ Section */}
         <section className="bg-white border-t border-slate-200 py-12 px-4 sm:px-6 lg:px-8">
           <div className="mx-auto max-w-3xl">
             <h2 className="text-2xl font-black text-slate-900 mb-2">
-              Frequently asked questions
+              {category === "People mover"
+                ? "Frequently Asked Questions About People Mover Car Hire"
+                : "Frequently asked questions"}
             </h2>
             <p className="text-sm text-slate-500 mb-8">
               Common questions about {category.toLowerCase()} hire in Australia
