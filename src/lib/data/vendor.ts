@@ -4,6 +4,7 @@ import { safeInvalidateTag as sharedSafeInvalidateTag } from "@/lib/cache/safe-c
 import { createAdminClient } from "@/lib/supabase/admin";
 import { getAdminSharedLeadsForOrganizations } from "@/lib/leads/lead-sharing";
 import { getEffectiveVendorPlan } from "@/lib/billing/get-effective-plan";
+import { applyActiveVehicleFilter } from "@/lib/vehicles/active-statuses";
 
 export type VendorContext = {
   setupError?: string;
@@ -46,28 +47,35 @@ export async function getVehicleLimitInfo(
 ): Promise<VehicleLimitInfo> {
   const supabase = createAdminClient();
 
-  let countQuery = supabase
-    .from("vehicles")
-    .select("id", { count: "exact", head: true })
-    .eq("organization_id", organizationId);
+  const buildCountQuery = (includeIsDeletedCheck: boolean) =>
+    applyActiveVehicleFilter(
+      supabase
+        .from("vehicles")
+        .select("id", { count: "exact", head: true })
+        .eq("organization_id", organizationId),
+      { includeIsDeletedCheck },
+    );
 
-  if (typeof (countQuery as { neq?: unknown }).neq === "function") {
-    countQuery = (
-      countQuery as typeof countQuery & {
-        neq: (col: string, val: string) => typeof countQuery;
-      }
-    )
-      .neq("status", "deleted")
-      .neq("status", "archived");
-  }
-
-  const [countResult, effectivePlan] = await Promise.all([
-    countQuery,
+  const [primaryCountResult, effectivePlan] = await Promise.all([
+    buildCountQuery(true),
     getEffectiveVendorPlan({ organizationId, branchId, supabase }),
   ]);
 
+  let countResult = primaryCountResult;
   if (countResult.error) {
-    throw new Error(`Failed to count vehicles: ${countResult.error.message}`);
+    // Retry without `is_deleted` filter in case an older database lacks the column
+    const fallbackCountResult = await buildCountQuery(false);
+    if (!fallbackCountResult.error) {
+      countResult = fallbackCountResult;
+    }
+  }
+
+  if (countResult.error) {
+    const detail =
+      countResult.error.message ||
+      countResult.error.code ||
+      "database query failed";
+    throw new Error(`Failed to count vehicles: ${detail}`);
   }
 
   const currentCount = countResult.count ?? 0;

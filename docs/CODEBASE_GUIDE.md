@@ -120,6 +120,9 @@ Every vehicle photograph across the entire platform must ALWAYS be displayed com
    - Active filter selections round-trip cleanly via query params on the same path (`?minPrice=...&maxPrice=...&type=...&seats=...&transmission=...`), keep `<link rel="canonical">` anchored to the base location URL, and enforce `<meta name="robots" content="noindex, follow" />` via `syncDocumentLocationRobotsMeta`.
 
 ### Bugfix Changelog
+- **2026-12-12 (Vendor Dashboard & Vehicles Enum-Safe Count/Read Hotfix)**:
+  - **Root cause**: `getVehicleLimitInfo` (`src/lib/data/vendor.ts`) and `getOrganizationVehicles` (`src/app/vendor/vehicles/actions.ts`) filtered vehicles using `.neq("status", "archived")`. Because production `public.approval_status` contains `'deleted'` rather than `'archived'`, PostgREST rejected the query (`22P02`, with an empty error message on `HEAD` count requests), causing `"Failed to load dashboard"` and `"Failed to load vehicles"`.
+  - **Contract (`src/lib/vehicles/active-statuses.ts`)**: Vendor reads and limit checks now use `applyActiveVehicleFilter`, which filters `.in("status", ACTIVE_VEHICLE_APPROVAL_STATUSES)` (`["pending", "approved", "rejected", "suspended"]`) + `.or("is_deleted.is.null,is_deleted.eq.false")` (with clean fallback omitting `is_deleted` / `suburb` / embeds on legacy schemas) and normalizes `branches` / `vehicle_images` shapes safely.
 - **2026-12-12 (Location-Page Inline Filters & SEO/ISR Guardrails)**:
   - Extracted `PriceRangeControl` from `FilterSidebar` and extended `filter-engine.ts` (`seatRanges`: `2-5`, `6-9`, `10+`, `type` alias, `"auto"`/`"manual"` normalization) + `/api/search` Zod validation.
   - Added location-scoped 4-filter bar + mobile `Sheet` drawer (`LocationFilterResults`) and clickable hero category links to `/locations/[city]` and `/locations/[city]/suburbs/[suburb]`, preserving ISR + canonical/noindex SEO rules and triple-gated public search.
