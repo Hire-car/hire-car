@@ -1,6 +1,7 @@
 "use client";
 
-import { useActionState, useState } from "react";
+import { startTransition, useActionState, useEffect, useState } from "react";
+import { useRouter } from "next/navigation";
 import { updateVendorAboutAndFaqs } from "./actions";
 import { Plus, Trash2, HelpCircle, BookOpen } from "lucide-react";
 
@@ -27,10 +28,19 @@ const FAQ_PLACEHOLDERS: Faq[] = [
 ];
 
 export function AboutFaqForm({ organizationId, defaultAbout, defaultFaqs }: AboutFaqFormProps) {
+  const router = useRouter();
   const [state, formAction, isPending] = useActionState(updateVendorAboutAndFaqs, {
     error: null,
     success: false,
   });
+
+  useEffect(() => {
+    if (state?.success) {
+      startTransition(() => {
+        router.refresh();
+      });
+    }
+  }, [state?.success, router]);
 
   const [faqs, setFaqs] = useState<Faq[]>(
     defaultFaqs && defaultFaqs.length > 0 ? defaultFaqs : []

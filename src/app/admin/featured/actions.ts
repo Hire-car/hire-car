@@ -34,6 +34,8 @@ export async function createFeaturedPlacement(formData: FormData) {
   revalidatePath("/admin/featured");
   revalidatePath("/");
   safeRevalidateTag("featured");
+  safeRevalidateTag("vehicles");
+  safeRevalidateTag("public");
 }
 
 export async function endFeaturedPlacement(placementId: string) {
@@ -52,4 +54,6 @@ export async function endFeaturedPlacement(placementId: string) {
   revalidatePath("/admin/featured");
   revalidatePath("/");
   safeRevalidateTag("featured");
+  safeRevalidateTag("vehicles");
+  safeRevalidateTag("public");
 }

@@ -2,6 +2,7 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
+import { safeInvalidateTag } from "@/lib/cache/safe-cache";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { requireUser } from "@/lib/security/auth";
 import { ensureUserCanManageOrganization, getVehicleLimitInfo } from "@/lib/data/vendor";
@@ -198,8 +199,18 @@ export async function processBulkUpload(formData: FormData) {
       }
     }
 
+    safeInvalidateTag(`vendor-vehicles-${organizationId}`);
+    safeInvalidateTag(`vendor-metrics-${organizationId}`);
+    safeInvalidateTag("admin-listings");
+    safeInvalidateTag("vehicles");
+    safeInvalidateTag("public");
+    safeInvalidateTag("featured");
+    safeInvalidateTag("stats");
     revalidatePath("/vendor/vehicles");
     revalidatePath("/vendor/dashboard");
+    revalidatePath("/admin/listings");
+    revalidatePath("/search");
+    revalidatePath("/");
 
     return { 
       success: true, 

@@ -1,6 +1,7 @@
 "use client";
 
-import { useActionState, useTransition } from "react";
+import { startTransition, useActionState, useEffect, useTransition } from "react";
+import { useRouter } from "next/navigation";
 import { UserPlus, CheckCircle, AlertCircle, Shield, ShieldOff, ShieldCheck, Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -29,7 +30,16 @@ const ROLE_BADGE_COLORS: Record<string, string> = {
 const initialAssignState: RoleActionState = { status: "idle", message: "" };
 
 function AssignRoleForm() {
+  const router = useRouter();
   const [state, action, isPending] = useActionState(assignAdminRole, initialAssignState);
+
+  useEffect(() => {
+    if (state.status === "success") {
+      startTransition(() => {
+        router.refresh();
+      });
+    }
+  }, [state.status, router]);
 
   return (
     <Card variant="elevated" className="border-2 border-dashed border-primary/20 bg-gradient-to-br from-orange-50/40 to-amber-50/20">
@@ -135,18 +145,21 @@ function AssignRoleForm() {
 }
 
 function RoleRow({ entry }: { entry: AdminRoleEntry }) {
+  const router = useRouter();
   const [isPending, startTransition] = useTransition();
   const badgeColor = ROLE_BADGE_COLORS[entry.role] ?? "bg-slate-100 text-slate-700 border-slate-200";
 
   const handleRevoke = () => {
     startTransition(async () => {
       await revokeAdminRole(entry.userId);
+      router.refresh();
     });
   };
 
   const handleRestore = () => {
     startTransition(async () => {
       await restoreAdminRole(entry.userId);
+      router.refresh();
     });
   };
 

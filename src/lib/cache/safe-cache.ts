@@ -42,19 +42,42 @@ export function safeUnstableCache<TArgs extends unknown[], TResult>(
 }
 
 /**
- * Safely invalidates a Next.js cache tag without throwing in non-Next test contexts.
+ * Invalidates a Next.js 16 cache tag without triggering the deprecated
+ * single-argument `revalidateTag(tag)` signature:
+ * 1. Calls `updateTag(tag)` inside Server Actions for immediate read-your-own-writes expiration.
+ * 2. Calls `revalidateTag(tag, "max")` with the required profile argument.
  */
-export function safeRevalidateTag(tag: string): void {
+export function safeInvalidateTag(tag: string): void {
   try {
-    const fn = (
+    const updateFn = (
       nextCache as unknown as {
-        revalidateTag?: (tag: string, profile?: string) => void;
+        updateTag?: (tag: string) => void;
+      }
+    ).updateTag;
+    if (typeof updateFn === "function") {
+      updateFn(tag);
+    }
+  } catch {
+    // `updateTag` only runs inside Server Actions; ignore in Route Handlers/tests
+  }
+
+  try {
+    const revalidateFn = (
+      nextCache as unknown as {
+        revalidateTag?: (tag: string, profile: string) => void;
       }
     ).revalidateTag;
-    if (typeof fn === "function") {
-      fn(tag, "max");
+    if (typeof revalidateFn === "function") {
+      revalidateFn(tag, "max");
     }
   } catch {
     // Ignore outside Next.js request/cache context (e.g. unit tests)
   }
+}
+
+/**
+ * Alias for `safeInvalidateTag` kept for existing admin/server action callers.
+ */
+export function safeRevalidateTag(tag: string): void {
+  safeInvalidateTag(tag);
 }

@@ -38,8 +38,10 @@ export function getCategoryFallback(category?: string | null): string {
  */
 export function buildStorageUrl(supabaseUrl: string, img: VehicleImageRecord): string {
   const bucket = img.approved ? "vehicle-images" : "pending-vehicle-images";
+  const baseUrl = supabaseUrl.replace(/\/+$/, "");
+  const cleanPath = img.storage_path.replace(/^\/+/, "");
   // Construct direct public URL — avoids instantiating a Supabase client just for this
-  return `${supabaseUrl}/storage/v1/object/public/${bucket}/${img.storage_path}`;
+  return `${baseUrl}/storage/v1/object/public/${bucket}/${cleanPath}`;
 }
 
 /**
@@ -160,7 +162,7 @@ export function getVehicleImages(vehicle: any): GalleryImage[] {
   }
   
   const customImages: GalleryImage[] = rawUrls.map((url, index) => ({
-    id: `custom-img-${index}-${Date.now()}`,
+    id: `custom-img-${index}`,
     url,
     alt_text: `${title} rental car image`,
   }));

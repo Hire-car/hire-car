@@ -1,7 +1,7 @@
 "use server";
 
-import { revalidatePath, revalidateTag as nextRevalidateTag } from "next/cache";
-const revalidateTag = (tag: string) => { try { (nextRevalidateTag as unknown as (t: string) => void)(tag); } catch {} };
+import { revalidatePath } from "next/cache";
+import { safeInvalidateTag } from "@/lib/cache/safe-cache";
 import { redirect } from "next/navigation";
 import { publishDailyBlog } from "@/lib/blog/publish-daily";
 import { requireAdminRole } from "@/lib/security/auth";
@@ -43,7 +43,7 @@ export async function triggerDailyBlogGeneration(
 
     revalidatePath("/admin/blog");
     revalidatePath("/blog");
-    revalidateTag("blog");
+    safeInvalidateTag("blog");
 
     const warningText = result.warnings?.length
       ? ` Warnings: ${result.warnings.join("; ")}`
@@ -175,7 +175,7 @@ export async function updateBlogArticle(
 
   revalidatePath("/admin/blog");
   revalidatePath("/blog");
-    revalidateTag("blog");
+  safeInvalidateTag("blog");
   revalidatePath(`/blog/${existing.slug}`);
   if (data.slug !== existing.slug) {
     revalidatePath(`/blog/${data.slug}`);

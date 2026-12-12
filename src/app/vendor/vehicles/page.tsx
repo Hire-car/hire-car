@@ -9,6 +9,7 @@ import {
   fetchVendorContextFromDb,
   invalidateVendorContext,
 } from "@/lib/data/vendor";
+import { formatBranchDisplayLocation } from "@/lib/locations/format";
 import { getOrganizationVehicles, getVehicleFeatures, getVehicleImageCounts } from "./actions";
 import { getVehicleImages } from "./image-actions";
 import VehicleForm from "./vehicle-form";
@@ -260,7 +261,7 @@ async function VehiclesContent({ searchParams }: VehiclesPageProps) {
                         </span>
                         <span className="flex items-center gap-1.5">
                           <MapPin className="h-4 w-4 text-slate-400" />
-                          {branch?.name} ({branch?.city})
+                          {formatBranchDisplayLocation(branch) || "—"}
                         </span>
                       </div>
 

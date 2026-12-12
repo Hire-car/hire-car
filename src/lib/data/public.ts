@@ -10,25 +10,51 @@ export const getCachedVehicleDetails = unstable_cache(
     const cleanSlug = decodeURIComponent(slug).trim().toLowerCase();
     const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(cleanSlug);
 
-    let query = supabase
-      .from("vehicles")
-      .select(`
-        id, slug, title, notes, make, model, year, seats, fuel, transmission, category,
-        price_per_day_aud, weekly_rate_aud, offer_price_aud, offer_label, daily_distance_limit_km, extra_distance_fee_aud, instant_book, status, organization_id, branch_id, views_count,
-        organizations(id, name, slug, status, verified_at),
-        branches(name, city, state, status, phone, whatsapp),
-        vehicle_images(id, storage_path, alt_text, sort_order, approved),
-        vehicle_features(feature)
-      `)
-      .eq("status", "approved");
+    const runExtended = () => {
+      const q = supabase
+        .from("vehicles")
+        .select(`
+          id, slug, title, notes, make, model, year, seats, fuel, transmission, category,
+          price_per_day_aud, weekly_rate_aud, offer_price_aud, offer_label, daily_distance_limit_km, extra_distance_fee_aud, instant_book, status, is_deleted, organization_id, branch_id, views_count,
+          organizations(id, name, slug, status, verified_at),
+          branches(name, city, state, suburb, postcode, status, is_deleted, phone, whatsapp),
+          vehicle_images(id, storage_path, alt_text, sort_order, approved),
+          vehicle_features(feature)
+        `)
+        .eq("status", "approved");
+      return (isUuid ? q.eq("id", cleanSlug) : q.ilike("slug", cleanSlug)).maybeSingle();
+    };
 
-    if (isUuid) {
-      query = query.eq("id", cleanSlug);
-    } else {
-      query = query.ilike("slug", cleanSlug);
+    const runLegacy = () => {
+      const q = supabase
+        .from("vehicles")
+        .select(`
+          id, slug, title, notes, make, model, year, seats, fuel, transmission, category,
+          price_per_day_aud, weekly_rate_aud, offer_price_aud, offer_label, daily_distance_limit_km, extra_distance_fee_aud, instant_book, status, organization_id, branch_id, views_count,
+          organizations(id, name, slug, status, verified_at),
+          branches(name, city, state, status, phone, whatsapp),
+          vehicle_images(id, storage_path, alt_text, sort_order, approved),
+          vehicle_features(feature)
+        `)
+        .eq("status", "approved");
+      return (isUuid ? q.eq("id", cleanSlug) : q.ilike("slug", cleanSlug)).maybeSingle();
+    };
+
+    const primaryRes = await runExtended();
+    let vehicle: NonNullable<typeof primaryRes.data> | null = primaryRes.data;
+    let error = primaryRes.error;
+    if (
+      error &&
+      (error.code === "42703" ||
+        error.code === "PGRST204" ||
+        error.message.includes("suburb") ||
+        error.message.includes("postcode") ||
+        error.message.includes("is_deleted"))
+    ) {
+      const fallback = await runLegacy();
+      vehicle = fallback.data as unknown as typeof vehicle;
+      error = fallback.error;
     }
-
-    const { data: vehicle, error } = await query.maybeSingle();
 
     if (error) {
       console.error("[getCachedVehicleDetails] Query error for slug", slug, error);
@@ -40,10 +66,18 @@ export const getCachedVehicleDetails = unstable_cache(
     }
 
     // Strict public visibility gate: exclude vehicles whose organization or branch is not approved
-    // (hides pending, suspended, rejected, archived, and soft-deleted branches/vendors from SEO pages)
-    const vehicleOrg = vehicle.organizations as unknown as { status?: string } | null;
-    const vehicleBranch = vehicle.branches as unknown as { status?: string } | null;
-    if (vehicleOrg?.status !== "approved" || vehicleBranch?.status !== "approved") {
+    // or soft-deleted (hides pending, suspended, rejected, archived, and soft-deleted branches/vendors from SEO pages)
+    const vehicleRow = vehicle as unknown as {
+      is_deleted?: boolean | null;
+      organizations?: { status?: string } | null;
+      branches?: { status?: string; is_deleted?: boolean | null } | null;
+    };
+    if (
+      vehicleRow.is_deleted === true ||
+      vehicleRow.organizations?.status !== "approved" ||
+      vehicleRow.branches?.status !== "approved" ||
+      vehicleRow.branches?.is_deleted === true
+    ) {
       return null;
     }
 
@@ -80,23 +114,54 @@ export const getCachedVehicleMetadata = unstable_cache(
     const cleanSlug = decodeURIComponent(slug).trim().toLowerCase();
     const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(cleanSlug);
 
-    let query = supabase
-      .from("vehicles")
-      .select("title, make, model, year, category, price_per_day_aud, vehicle_images(storage_path, approved, sort_order), branches(city, state, status), organizations(status)")
-      .eq("status", "approved");
+    const runMetaExtended = () => {
+      const q = supabase
+        .from("vehicles")
+        .select(
+          "title, make, model, year, category, price_per_day_aud, is_deleted, vehicle_images(storage_path, approved, sort_order), branches(name, city, state, suburb, status, is_deleted), organizations(status)",
+        )
+        .eq("status", "approved");
+      return (isUuid ? q.eq("id", cleanSlug) : q.ilike("slug", cleanSlug)).maybeSingle();
+    };
 
-    if (isUuid) {
-      query = query.eq("id", cleanSlug);
-    } else {
-      query = query.ilike("slug", cleanSlug);
+    const runMetaLegacy = () => {
+      const q = supabase
+        .from("vehicles")
+        .select(
+          "title, make, model, year, category, price_per_day_aud, vehicle_images(storage_path, approved, sort_order), branches(name, city, state, status), organizations(status)",
+        )
+        .eq("status", "approved");
+      return (isUuid ? q.eq("id", cleanSlug) : q.ilike("slug", cleanSlug)).maybeSingle();
+    };
+
+    const metaPrimary = await runMetaExtended();
+    let data: NonNullable<typeof metaPrimary.data> | null = metaPrimary.data;
+    let error = metaPrimary.error;
+    if (
+      error &&
+      (error.code === "42703" ||
+        error.code === "PGRST204" ||
+        error.message.includes("suburb") ||
+        error.message.includes("is_deleted"))
+    ) {
+      const fallback = await runMetaLegacy();
+      data = fallback.data as unknown as typeof data;
+      error = fallback.error;
     }
 
-    const { data } = await query.maybeSingle();
-    if (!data) return null;
+    if (error || !data) return null;
 
-    const metaOrg = data.organizations as unknown as { status?: string } | null;
-    const metaBranch = data.branches as unknown as { status?: string } | null;
-    if (metaOrg?.status !== "approved" || metaBranch?.status !== "approved") {
+    const metaRow = data as unknown as {
+      is_deleted?: boolean | null;
+      organizations?: { status?: string } | null;
+      branches?: { status?: string; is_deleted?: boolean | null } | null;
+    };
+    if (
+      metaRow.is_deleted === true ||
+      metaRow.organizations?.status !== "approved" ||
+      metaRow.branches?.status !== "approved" ||
+      metaRow.branches?.is_deleted === true
+    ) {
       return null;
     }
 

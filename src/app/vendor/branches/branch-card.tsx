@@ -2,6 +2,7 @@
 
 /* eslint-disable react-hooks/error-boundaries */
 import { useState, useTransition } from "react";
+import { useRouter } from "next/navigation";
 import { BranchForm, type BranchData } from "./branch-form";
 import { MapPin, Phone, Edit, Trash2, Layers } from "lucide-react";
 import { deleteBranch } from "./actions";
@@ -14,6 +15,7 @@ export function BranchCard({
   branch: BranchData & { status: string };
   organizationId: string;
 }) {
+  const router = useRouter();
   const [isEditing, setIsEditing] = useState(false);
   const [isPending, startTransition] = useTransition();
 
@@ -79,6 +81,9 @@ export function BranchCard({
                   startTransition(async () => {
                     try {
                       await deleteBranch(branch.id, organizationId);
+                      startTransition(() => {
+                        router.refresh();
+                      });
                     } catch (err) {
                       alert(err instanceof Error ? err.message : "Failed to delete branch");
                     }

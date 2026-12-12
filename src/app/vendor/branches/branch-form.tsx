@@ -1,7 +1,8 @@
 "use client";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
-import { useActionState, useEffect, useMemo, useRef, useState } from "react";
+import { startTransition, useActionState, useEffect, useMemo, useRef, useState } from "react";
+import { useRouter } from "next/navigation";
 import {
   Store,
   MapPin,
@@ -119,6 +120,7 @@ export function BranchForm({
   onSuccess?: () => void;
   showHeader?: boolean;
 }) {
+  const router = useRouter();
   const actionToUse = branch ? updateBranch : createBranch;
   const [state, formAction, isPending] = useActionState<any, FormData>(actionToUse, {
     error: null,
@@ -184,10 +186,15 @@ export function BranchForm({
   const [clientError, setClientError] = useState<string | null>(null);
 
   useEffect(() => {
-    if (state?.success && onSuccess) {
-      onSuccess();
+    if (state?.success) {
+      startTransition(() => {
+        router.refresh();
+      });
+      if (onSuccess) {
+        onSuccess();
+      }
     }
-  }, [state?.success, onSuccess]);
+  }, [state?.success, onSuccess, router]);
 
   // Reset form after successful creation (when not editing an existing branch)
   useEffect(() => {

@@ -29,6 +29,13 @@ vi.mock("next/cache", () => ({
   revalidatePath: vi.fn(),
 }));
 
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({
+    refresh: vi.fn(),
+    push: vi.fn(),
+  }),
+}));
+
 // Stateful in-memory Supabase admin client mock for lead sharing tests
 const dbState = {
   leads: new Map<string, Record<string, unknown>>(),

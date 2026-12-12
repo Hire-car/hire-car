@@ -1,10 +1,6 @@
 import { cache } from "react";
-import {
-  unstable_cache,
-  revalidatePath,
-  revalidateTag as nextRevalidateTag,
-  updateTag as nextUpdateTag,
-} from "next/cache";
+import { unstable_cache, revalidatePath } from "next/cache";
+import { safeInvalidateTag as sharedSafeInvalidateTag } from "@/lib/cache/safe-cache";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { getAdminSharedLeadsForOrganizations } from "@/lib/leads/lead-sharing";
 import { getEffectiveVendorPlan } from "@/lib/billing/get-effective-plan";
@@ -50,11 +46,23 @@ export async function getVehicleLimitInfo(
 ): Promise<VehicleLimitInfo> {
   const supabase = createAdminClient();
 
+  let countQuery = supabase
+    .from("vehicles")
+    .select("id", { count: "exact", head: true })
+    .eq("organization_id", organizationId);
+
+  if (typeof (countQuery as { neq?: unknown }).neq === "function") {
+    countQuery = (
+      countQuery as typeof countQuery & {
+        neq: (col: string, val: string) => typeof countQuery;
+      }
+    )
+      .neq("status", "deleted")
+      .neq("status", "archived");
+  }
+
   const [countResult, effectivePlan] = await Promise.all([
-    supabase
-      .from("vehicles")
-      .select("id", { count: "exact", head: true })
-      .eq("organization_id", organizationId),
+    countQuery,
     getEffectiveVendorPlan({ organizationId, branchId, supabase }),
   ]);
 
@@ -102,16 +110,7 @@ export async function enforceVehicleLimit(organizationId: string): Promise<void>
 }
 
 export function safeInvalidateTag(tag: string) {
-  try {
-    (nextUpdateTag as unknown as (t: string) => void)(tag);
-  } catch {}
-  try {
-    (nextRevalidateTag as unknown as (t: string, p?: string) => void)(tag, "max");
-  } catch {
-    try {
-      (nextRevalidateTag as unknown as (t: string) => void)(tag);
-    } catch {}
-  }
+  sharedSafeInvalidateTag(tag);
 }
 
 export function invalidateVendorContext(userId: string) {

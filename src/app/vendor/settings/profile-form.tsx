@@ -1,6 +1,7 @@
 "use client";
 
-import { useActionState } from "react";
+import { startTransition, useActionState, useEffect } from "react";
+import { useRouter } from "next/navigation";
 import { updateOrganizationProfile } from "./actions";
 import { Phone, Globe, MapPin } from "lucide-react";
 
@@ -15,7 +16,16 @@ type ProfileFormProps = {
 };
 
 export function ProfileForm({ organizationId, defaultValues }: ProfileFormProps) {
+  const router = useRouter();
   const [state, formAction, isPending] = useActionState(updateOrganizationProfile, { error: null, success: false });
+
+  useEffect(() => {
+    if (state?.success) {
+      startTransition(() => {
+        router.refresh();
+      });
+    }
+  }, [state?.success, router]);
 
   return (
     <form action={formAction} className="space-y-4">

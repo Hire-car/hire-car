@@ -1,6 +1,7 @@
 "use client";
 
 import { useMemo, useState, useTransition } from "react";
+import { useRouter } from "next/navigation";
 import {
   Dialog,
   DialogContent,
@@ -75,6 +76,7 @@ export function ShareLeadDialog({
   existingShares,
   onShared,
 }: ShareLeadDialogProps) {
+  const router = useRouter();
   const [search, setSearch] = useState("");
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [notes, setNotes] = useState("");
@@ -162,6 +164,7 @@ export function ShareLeadDialog({
       }
 
       onShared(lead.id, response.history);
+      router.refresh();
       resetAndClose(false);
     });
   };

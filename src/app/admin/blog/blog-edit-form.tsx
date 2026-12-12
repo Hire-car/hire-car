@@ -1,7 +1,8 @@
 "use client";
 
 /* eslint-disable @typescript-eslint/no-unused-vars */
-import { useActionState, useEffect, useRef, useState } from "react";
+import { startTransition, useActionState, useEffect, useRef, useState } from "react";
+import { useRouter } from "next/navigation";
 import { toast } from "sonner";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -24,6 +25,7 @@ interface BlogEditFormProps {
 }
 
 export function BlogEditForm({ article, categories, cancelHref }: BlogEditFormProps) {
+  const router = useRouter();
   const updateWithId = updateBlogArticle.bind(null, article.id);
   const [state, formAction, pending] = useActionState(updateWithId, initialState);
   const prevSuccessRef = useRef(false);
@@ -34,9 +36,12 @@ export function BlogEditForm({ article, categories, cancelHref }: BlogEditFormPr
   useEffect(() => {
     if (state.success && !prevSuccessRef.current) {
       toast.success("Article saved.");
+      startTransition(() => {
+        router.refresh();
+      });
     }
     prevSuccessRef.current = state.success;
-  }, [state.success]);
+  }, [state.success, router]);
 
   useEffect(() => {
     if (state.error) {

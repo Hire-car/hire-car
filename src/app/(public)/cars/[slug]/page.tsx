@@ -30,6 +30,11 @@ import {
   buildFaqSchema,
   serializeSchemas,
 } from "@/lib/seo";
+import {
+  formatBranchDisplayLocation,
+  formatBranchCityState,
+  getBranchBreadcrumbLocality,
+} from "@/lib/locations/format";
 import { resolveGalleryImages, buildStorageUrl, getVehicleImages } from "@/lib/image-utils";
 
 export const revalidate = 3600;
@@ -47,17 +52,18 @@ export async function generateMetadata({
     notFound();
   }
 
-  type BranchMeta = { city: string; state: string };
+  type BranchMeta = { name?: string | null; city: string; state: string; suburb?: string | null };
   type ImageRecord = { storage_path: string; approved: boolean; sort_order: number };
   const branch = data.branches as unknown as BranchMeta | null;
-  const title = vehicleTitle(data.title, branch?.city);
+  const branchDisplay = formatBranchDisplayLocation(branch);
+  const title = vehicleTitle(data.title, branchDisplay || branch?.city);
   const description = vehicleDescription({
     year: data.year,
     make: data.make,
     model: data.model,
     category: data.category,
     pricePerDayAud: data.price_per_day_aud,
-    city: branch?.city,
+    city: branchDisplay || branch?.city,
     state: branch?.state,
   });
 
@@ -108,7 +114,16 @@ export default async function VehicleDetailPage({
 
   // Cast related records
   type OrgRecord = { id: string; name: string; slug: string; status: string; verified_at: string | null };
-  type BranchRecord = { name: string; city: string; state: string; status: string; phone: string | null; whatsapp: string | null };
+  type BranchRecord = {
+    name: string;
+    city: string;
+    state: string;
+    suburb?: string | null;
+    postcode?: string | null;
+    status: string;
+    phone: string | null;
+    whatsapp: string | null;
+  };
   type ImageRecord = { id: string; storage_path: string; alt_text: string | null; sort_order: number; approved: boolean };
   type FeatureRecord = { feature: string };
 
@@ -131,13 +146,16 @@ export default async function VehicleDetailPage({
     ? (safeReviews.reduce((acc, rev) => acc + rev.rating, 0) / safeReviews.length).toFixed(1)
     : null;
 
-  const citySlug = branch?.city ? cityToSlug(branch.city) : null;
+  const branchDisplayLocation = formatBranchDisplayLocation(branch);
+  const branchCityState = formatBranchCityState(branch);
+  const breadcrumbLocality = getBranchBreadcrumbLocality(branch);
+  const citySlug = breadcrumbLocality?.citySlug ?? (branch?.city ? cityToSlug(branch.city) : null);
   const categorySlug = categoryToSlug(vehicle.category);
   const breadcrumbItems = [
     { name: "Home", path: "/" },
     { name: "Locations", path: "/locations" },
-    ...(citySlug && branch?.city
-      ? [{ name: branch.city, path: `/locations/${citySlug}` }]
+    ...(breadcrumbLocality
+      ? [{ name: breadcrumbLocality.label, path: breadcrumbLocality.path }]
       : []),
     ...(citySlug && branch?.city
       ? [{ name: vehicle.category, path: `/locations/${citySlug}/${categorySlug}` }]
@@ -155,14 +173,14 @@ export default async function VehicleDetailPage({
         model: vehicle.model,
         category: vehicle.category,
         pricePerDayAud: vehicle.price_per_day_aud,
-        city: branch?.city,
+        city: branchDisplayLocation || branch?.city,
         state: branch?.state,
       }),
       slug: vehicle.slug,
       imageUrl: images[0]?.url,
       pricePerDayAud: vehicle.price_per_day_aud,
       vendorName: org?.name ?? "Hire Car Vendor",
-      city: branch?.city,
+      city: branchDisplayLocation || branch?.city,
       state: branch?.state,
       rating: averageRating
         ? { value: Number(averageRating), count: safeReviews.length }
@@ -175,7 +193,7 @@ export default async function VehicleDetailPage({
       },
       {
         question: `Where can I pick up the ${vehicle.make} ${vehicle.model}?`,
-        answer: `This vehicle is available for pickup at ${org?.name} in ${branch?.city}, ${branch?.state}.`,
+        answer: `This vehicle is available for pickup at ${org?.name} in ${branchCityState || `${branch?.city ?? ""}, ${branch?.state ?? ""}`}.`,
       },
     ]),
   ];
@@ -196,19 +214,23 @@ export default async function VehicleDetailPage({
           <Link href="/" className="hover:text-foreground transition-colors flex items-center gap-1">Home</Link>
           <ChevronRight className="h-3.5 w-3.5 text-muted-foreground/60" />
           <Link href="/locations" className="hover:text-foreground transition-colors">Locations</Link>
-          {branch?.city && citySlug && (
+          {breadcrumbLocality && (
             <>
               <ChevronRight className="h-3.5 w-3.5 text-muted-foreground/60" />
-              <Link href={`/locations/${citySlug}`} className="hover:text-foreground transition-colors">
-                {branch.city}
+              <Link href={breadcrumbLocality.path} className="hover:text-foreground transition-colors">
+                {breadcrumbLocality.label}
               </Link>
-              <ChevronRight className="h-3.5 w-3.5 text-muted-foreground/60" />
-              <Link
-                href={`/locations/${citySlug}/${categorySlug}`}
-                className="hover:text-foreground transition-colors"
-              >
-                {vehicle.category}
-              </Link>
+              {citySlug && (
+                <>
+                  <ChevronRight className="h-3.5 w-3.5 text-muted-foreground/60" />
+                  <Link
+                    href={`/locations/${citySlug}/${categorySlug}`}
+                    className="hover:text-foreground transition-colors"
+                  >
+                    {vehicle.category}
+                  </Link>
+                </>
+              )}
             </>
           )}
           <ChevronRight className="h-3.5 w-3.5 text-muted-foreground/60" />
@@ -233,7 +255,7 @@ export default async function VehicleDetailPage({
                       <tr><th>Model</th><td>{vehicle.model}</td></tr>
                       <tr><th>Year</th><td>{vehicle.year}</td></tr>
                       <tr><th>Price</th><td>${vehicle.price_per_day_aud} AUD per day</td></tr>
-                      <tr><th>Location</th><td>{branch?.city}, {branch?.state}</td></tr>
+                      <tr><th>Location</th><td>{branchCityState || `${branch?.city}, ${branch?.state}`}</td></tr>
                       <tr><th>Seller</th><td>{org?.name}</td></tr>
                     </tbody>
                   </table>
@@ -245,7 +267,7 @@ export default async function VehicleDetailPage({
                 { label: "Seats", value: `${vehicle.seats} seats`, icon: Users },
                 { label: "Transmission", value: vehicle.transmission, icon: Settings },
                 { label: "Fuel Type", value: vehicle.fuel, icon: Fuel },
-                { label: "Branch", value: branch?.city || "—", icon: MapPin },
+                { label: "Branch", value: branchDisplayLocation || branch?.city || "—", icon: MapPin },
               ].map(({ label, value, icon: Icon }) => (
                 <div key={label} className="flex flex-col items-center justify-center rounded-xl bg-card border border-border p-5 text-center shadow-sm">
                   <Icon className="h-6 w-6 text-primary mb-3" strokeWidth={1.5} />
@@ -261,7 +283,7 @@ export default async function VehicleDetailPage({
                 <h3 className="font-bold text-foreground mb-2 text-base">About this vehicle</h3>
                 <p className="text-sm leading-relaxed text-muted-foreground font-normal">
                   {(vehicle as { description?: string }).description || (
-                    `Experience exceptional drive quality and reliability with this ${vehicle.year} ${vehicle.make} ${vehicle.model}. Designed for smooth city navigation and long-distance comfort, this ${vehicle.category.toLowerCase()} features an efficient ${vehicle.fuel.toLowerCase()} engine with ${vehicle.transmission.toLowerCase()} transmission, seating for ${vehicle.seats} passengers, and full climate control for your trip in ${branch?.city || "Australia"}. Available for hire directly from ${org?.name ?? "verified operator"}.`
+                    `Experience exceptional drive quality and reliability with this ${vehicle.year} ${vehicle.make} ${vehicle.model}. Designed for smooth city navigation and long-distance comfort, this ${vehicle.category.toLowerCase()} features an efficient ${vehicle.fuel.toLowerCase()} engine with ${vehicle.transmission.toLowerCase()} transmission, seating for ${vehicle.seats} passengers, and full climate control for your trip in ${branchDisplayLocation || branch?.city || "Australia"}. Available for hire directly from ${org?.name ?? "verified operator"}.`
                   )}
                 </p>
               </CardContent>
@@ -314,7 +336,7 @@ export default async function VehicleDetailPage({
                     <MapPin className="h-4 w-4 text-primary shrink-0 mt-0.5" />
                     <div>
                       <p className="font-semibold text-foreground">{branch.name}</p>
-                      <p className="text-sm text-muted-foreground">{branch.city}, {branch.state}</p>
+                      <p className="text-sm text-muted-foreground">{branchCityState || `${branch.city}, ${branch.state}`}</p>
                     </div>
                   </div>
                 </CardContent>
@@ -356,10 +378,10 @@ export default async function VehicleDetailPage({
                     <BadgeCheck className="h-4 w-4 text-emerald-500" />
                   )}
                 </Link>
-                {branch?.city && (
+                {(branchCityState || branch?.city) && (
                   <div className="flex items-center gap-1">
                     <MapPin className="h-3.5 w-3.5" />
-                    {branch.city}, {branch.state}
+                    {branchCityState || `${branch.city}, ${branch.state}`}
                   </div>
                 )}
                 <div className="flex items-center gap-1">
@@ -413,7 +435,7 @@ export default async function VehicleDetailPage({
                       weeklyRateAud={weeklyRateAud}
                       offerPrice={offerPrice}
                       offerLabel={offerLabel}
-                      defaultCity={branch?.city}
+                      defaultCity={branch?.suburb?.trim() || branch?.city}
                       vehicleTitle={vehicle.title}
                       vendorName={org?.name}
                     />
@@ -438,8 +460,8 @@ export default async function VehicleDetailPage({
                       {org?.name}
                       {org?.verified_at && <BadgeCheck className="h-4 w-4 text-emerald-500" />}
                     </p>
-                    {branch?.city && (
-                      <p className="text-xs text-muted-foreground">{branch.city}, {branch.state}</p>
+                    {(branchCityState || branch?.city) && (
+                      <p className="text-xs text-muted-foreground">{branchCityState || `${branch.city}, ${branch.state}`}</p>
                     )}
                   </div>
                   <ChevronRight className="h-4 w-4 text-muted-foreground group-hover:text-primary transition-colors" />

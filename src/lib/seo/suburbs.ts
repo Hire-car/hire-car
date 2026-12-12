@@ -490,17 +490,41 @@ export async function checkVerifiedVendorCoverage(params: {
 }): Promise<{ hasVerifiedCoverage: boolean; branchCount: number; vendorNames: string[] }> {
   try {
     const supabase = createAdminClient();
-    const { data: branches, error } = await supabase
+    let { data: branches, error } = await supabase
       .from("branches")
       .select(`
         id,
         name,
         city,
+        suburb,
+        service_suburbs,
         address,
         status,
         organizations!inner(id, name, status)
       `)
       .eq("status", "approved");
+
+    if (
+      error &&
+      (error.code === "42703" ||
+        error.code === "PGRST204" ||
+        error.message.includes("suburb") ||
+        error.message.includes("service_suburbs"))
+    ) {
+      const legacy = await supabase
+        .from("branches")
+        .select(`
+          id,
+          name,
+          city,
+          address,
+          status,
+          organizations!inner(id, name, status)
+        `)
+        .eq("status", "approved");
+      branches = legacy.data as typeof branches;
+      error = legacy.error;
+    }
 
     if (error || !branches) {
       return { hasVerifiedCoverage: false, branchCount: 0, vendorNames: [] };
@@ -515,13 +539,18 @@ export async function checkVerifiedVendorCoverage(params: {
 
       const branchCity = (b.city || "").toLowerCase();
       const branchName = (b.name || "").toLowerCase();
+      const branchSuburb = ((b as { suburb?: string | null }).suburb || "").toLowerCase();
       const branchAddress = (b.address || "").toLowerCase();
+      const serviceSuburbs = Array.isArray((b as { service_suburbs?: string[] | null }).service_suburbs)
+        ? (b as { service_suburbs?: string[] }).service_suburbs!.map((s) => s.toLowerCase())
+        : [];
 
       const matchesCity = branchCity === term || branchCity.includes(term);
+      const matchesSuburb = branchSuburb === term || branchSuburb.includes(term) || serviceSuburbs.includes(term);
       const matchesName = branchName.includes(term);
       const matchesAddress = branchAddress.includes(term) || (postcode ? branchAddress.includes(postcode) : false);
 
-      return matchesCity || matchesName || matchesAddress;
+      return matchesCity || matchesSuburb || matchesName || matchesAddress;
     });
 
     const vendorNames = Array.from(
