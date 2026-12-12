@@ -87,40 +87,44 @@ const CATEGORY_FAQS: Record<string, CategoryFaq[]> = {
   ],
   "People mover": [
     {
-      question: "What exactly is a People mover and is it the right choice for my rental needs?",
-      answer: "A People mover is a specific class of vehicle designed to cater to particular driving preferences, passenger requirements, and cargo needs. Choosing a People mover is highly recommended if its unique features—such as its seating layout, overall size, and performance characteristics—align with the nature of your trip. Whether you need efficient city transport, spacious family travel, or robust load-carrying capacity, evaluating the core attributes of a People mover against your itinerary will ensure a comfortable and practical rental experience."
+      question: "What is a people mover car?",
+      answer: "A people mover is a passenger vehicle designed to carry more people than a standard car. It usually has multiple seating rows and provides additional space for families and groups."
     },
     {
-      question: "How fuel-efficient is a typical People mover hire vehicle?",
-      answer: "The fuel efficiency of a People mover can vary significantly depending on the exact make, model, engine size, and whether it features a hybrid drivetrain. Generally speaking, operators maintain modern, well-serviced fleets to ensure optimal fuel economy. If minimizing your petrol or diesel expenses is a primary concern for your upcoming journey, we strongly advise checking the specific engine details on the individual vehicle listing or contacting the operator directly to inquire about expected fuel consumption rates."
+      question: "Can I hire an 8-seater car in Australia?",
+      answer: "Yes. You can search Hire Car Marketplace for 8-seater passenger vehicles and compare listings from local rental operators. Availability depends on your location and travel dates."
     },
     {
-      question: "How much luggage and how many passengers can a People mover comfortably accommodate?",
-      answer: "Capacity is a crucial factor when hiring a People mover. The passenger seating and boot (trunk) space are optimized for this specific vehicle class, but exact dimensions can differ between manufacturers. Most listings will clearly indicate the maximum number of passengers and provide a reliable estimate of how many large suitcases and small carry-on bags can securely fit in the vehicle. Always verify these details to ensure everyone travels in comfort without compromising safety or visibility."
+      question: "What is the difference between a people mover and a minibus?",
+      answer: "A people mover is generally designed for family and small-group travel, while a minibus usually offers more passenger seats. The exact size and capacity depend on the vehicle model."
     },
     {
-      question: "Do People mover rental vehicles come equipped with automatic or manual transmissions?",
-      answer: "The vast majority of People mover vehicles available on our marketplace are equipped with modern automatic transmissions, as this is the overwhelming preference for most contemporary drivers navigating varied traffic conditions. However, if you specifically require or prefer a manual transmission, you can utilize the platform's filtering tools to search for manual options, or reach out to the vehicle operator directly to confirm the transmission type before finalizing your booking."
+      question: "Can I hire a 12-seater minibus with a standard car licence?",
+      answer: "Licence requirements depend on the vehicle's classification, seating capacity, gross vehicle mass and applicable state or territory rules. Check the relevant licensing rules and confirm eligibility with the rental operator before booking."
     },
     {
-      question: "Are there any specific driver's licence requirements for hiring a People mover in Australia?",
-      answer: "For standard People mover models that fall under a Gross Vehicle Mass (GVM) of 4.5 tonnes and carry fewer than 12 passengers, a standard Australian Class C (Car) driver's licence is entirely sufficient. However, if you are looking at particularly large, heavy, or high-capacity variants within this category, you might legally require a Light Rigid (LR) or Medium Rigid (MR) licence. It is imperative that you confirm the exact licence requirements with the operator before booking."
+      question: "Is a people mover suitable for airport transfers?",
+      answer: "Yes. A people mover can be a practical option for airport transfers when several passengers need to travel together. Check the available luggage space before selecting your vehicle."
     },
     {
-      question: "Can I use a hired People mover for long-distance interstate road trips?",
-      answer: "Absolutely, many renters choose a People mover specifically for extended road trips and interstate travel due to its characteristics. However, before embarking on a long journey, you must confirm two things with the operator: first, whether their specific insurance policy permits interstate travel, and second, what the vehicle's kilometre allowance is. Look for listings that explicitly offer 'unlimited kilometres' to avoid incurring substantial excess mileage charges upon return."
+      question: "Can I compare different people mover rental providers?",
+      answer: "Yes. Hire Car Marketplace lets you explore vehicle listings from different rental operators. You can review the available details and contact providers directly."
     },
     {
-      question: "What is the typical minimum age required to hire a People mover?",
-      answer: "While the baseline minimum age to rent most standard vehicles is 21, the requirement for a People mover can sometimes be higher, particularly if the specific model is classified as a performance, luxury, or heavy commercial vehicle. In such cases, operators or their insurers may require the driver to be at least 25 years old. Drivers aged 21-24 should also anticipate a potential young-driver surcharge. Always check the specific age criteria listed by the operator."
+      question: "How early should I book a people mover?",
+      answer: "Booking a few weeks ahead is a sensible approach, especially during school holidays, public holidays and peak travel periods. Larger passenger vehicles can have limited availability."
     },
     {
-      question: "Are child seats and other accessories available when hiring a People mover?",
-      answer: "Yes, many operators understand the diverse needs of renters and offer a range of optional extras that can be fitted to a People mover. This frequently includes baby seats, child booster seats, GPS navigation units, and sometimes even roof racks or snow chains depending on the season and location. These accessories typically incur an additional daily fee. You should communicate your exact requirements to the operator well in advance to ensure they have the necessary equipment available."
+      question: "Is an 8-seater people mover suitable for family holidays?",
+      answer: "Yes. It can provide enough seating for larger families and offer a convenient way to travel together. Check luggage capacity, child seat requirements and passenger comfort before choosing."
     },
     {
-      question: "How does insurance work when hiring a People mover through the marketplace?",
-      answer: "Insurance arrangements are managed directly by the independent rental operators listed on the platform. Typically, the daily rental rate for a People mover includes standard comprehensive insurance or a collision damage waiver, which comes with a predetermined financial excess that you are liable for in the event of damage. Most operators provide you with the option to pay an additional daily premium to significantly reduce this excess amount. You must carefully read and understand the operator's specific terms and conditions regarding insurance before signing the rental agreement."
+      question: "How do I find affordable people mover car hire?",
+      answer: "Compare available listings, rental periods, included kilometres, insurance conditions and additional charges. Choose the option that offers the best overall value rather than looking at the daily rate alone."
+    },
+    {
+      question: "How can I book a people mover through Hire Car Marketplace?",
+      answer: "Search your destination, enter your travel dates, explore available people mover listings and send an enquiry to the rental operator. The operator will confirm availability and the next steps."
     }
   ],
   "Van": [
