@@ -109,7 +109,20 @@ Every vehicle photograph across the entire platform must ALWAYS be displayed com
    - Single-argument `revalidateTag(tag)` is forbidden across `src/`. Every server action and invalidation helper must call `safeInvalidateTag(tag)` / `safeRevalidateTag(tag)`, which triggers `updateTag(tag)` (for immediate Server Action read-your-own-writes expiration) plus two-argument `revalidateTag(tag, "max")`.
    - Every client mutation caller must invoke `router.refresh()` inside `startTransition` upon success so updated server state renders immediately without a manual hard-refresh.
 
+### Location-Page Filter Architecture
+1. **Shared Search Reuse (Zero Parallel Engines)**:
+   - `/locations/[city]` (`src/app/(public)/locations/[city]/page.tsx`) and `/locations/[city]/suburbs/[suburb]` (`src/app/(public)/locations/[city]/suburbs/[suburb]/page.tsx`) mount `LocationFilterResults` (`src/components/locations/location-filter-results.tsx`), which reuses `PriceRangeControl` (`src/components/search/price-range-control.tsx` — commit-on-drag-end + debounce slider shared with `FilterSidebar`), `FilterChips`, `Sheet`, and `/api/search`.
+2. **Exact 4-Filter Scope & Location-Scoping Guarantee**:
+   - Exposes only **Daily Price Range**, dynamic **Vehicle Type** (populated from location `facetCounts.category`, no hardcoding), **Seats** (`2-5`, `6-9`, `10+`), and **Transmission** (`Auto` / `Manual`).
+   - `buildLocationSearchApiParams` (`src/lib/locations/location-filters.ts`) always locks `city` (and optional suburb `q`) with `perPage=24` against `/api/search` so all approved vehicles in that location are evaluated (`"Showing X of Y vehicles"` reflects the true filtered pool `Y`, not the initial 24 cards) and out-of-location cars never appear.
+3. **URL, Canonical, Noindex & ISR SEO Rule**:
+   - Location routes do not read `searchParams` on the server so unfiltered `/locations/[city]` and `/locations/[city]/suburbs/[suburb]` remain statically built under ISR (`revalidate = 3600`), indexable, and keep canonical totals (`total` listings, `Market Insights`, JSON-LD) untouched.
+   - Active filter selections round-trip cleanly via query params on the same path (`?minPrice=...&maxPrice=...&type=...&seats=...&transmission=...`), keep `<link rel="canonical">` anchored to the base location URL, and enforce `<meta name="robots" content="noindex, follow" />` via `syncDocumentLocationRobotsMeta`.
+
 ### Bugfix Changelog
+- **2026-12-12 (Location-Page Inline Filters & SEO/ISR Guardrails)**:
+  - Extracted `PriceRangeControl` from `FilterSidebar` and extended `filter-engine.ts` (`seatRanges`: `2-5`, `6-9`, `10+`, `type` alias, `"auto"`/`"manual"` normalization) + `/api/search` Zod validation.
+  - Added location-scoped 4-filter bar + mobile `Sheet` drawer (`LocationFilterResults`) and clickable hero category links to `/locations/[city]` and `/locations/[city]/suburbs/[suburb]`, preserving ISR + canonical/noindex SEO rules and triple-gated public search.
 - **2026-12-12 (Duplicate Vehicle Guard, Branch Suburb Parity, Anon Public Images & Next 16 Cache Sweep)**:
   - Added synchronous + server-side idempotency to `createVehicle` and converted `deleteVehicle` to soft delete (`vehicle-form.tsx`, `vendor/vehicles/actions.ts`).
   - Unified branch display formatting (`Liverpool (Sydney)`) and suburb breadcrumbs across Vendor Fleet, `/cars/[slug]`, and `checkVerifiedVendorCoverage` (`src/lib/locations/format.ts`, `src/lib/data/public.ts`, `src/lib/seo/suburbs.ts`).

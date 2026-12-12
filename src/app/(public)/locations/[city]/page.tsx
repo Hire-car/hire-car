@@ -1,13 +1,16 @@
-/* eslint-disable @typescript-eslint/no-unused-vars */
+import { Suspense } from "react";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { SiteHeader } from "@/components/server-site-header";
 import { SiteFooter } from "@/components/site-footer";
-import { VehicleCard } from "@/components/vehicle-card";
-import { EmptyState } from "@/components/empty-state";
+import { LocationFilterResults } from "@/components/locations/location-filter-results";
 import { searchVehicles } from "@/lib/search/typesense";
-import { MapPin, Car, ArrowLeft, Filter, ChevronDown } from "lucide-react";
+import { MapPin, Car, Filter, ChevronDown } from "lucide-react";
 import type { Metadata } from "next";
+import {
+  formatRobotsContent,
+  toLocationTypeQueryValue,
+} from "@/lib/locations/location-filters";
 import { SeoCrossLinkingMatrix } from "@/components/pseo/seo-cross-linking-matrix";
 import {
   getCityMeta,
@@ -25,7 +28,6 @@ import {
 import { getCityFaqs } from "@/lib/seo/city-faqs";
 import { getCitySeoParagraphs } from "@/lib/seo/city-content";
 import { getIndexableSitemapUrls, getCitiesWithCounts } from "@/lib/seo/discovery";
-import { cityToSlug } from "@/lib/seo/slugs";
 import { SydneyContent } from "@/components/locations/sydney-content";
 
 export const revalidate = 3600;
@@ -78,8 +80,8 @@ export default async function LocationPage({
   const searchCity = meta.title;
 
   // Fetch vehicles via search and other cities for internal linking
-  const [{ vehicles, total }, allCities] = await Promise.all([
-    searchVehicles("", { city: searchCity }, { page: 1, perPage: 24 }),
+  const [{ vehicles, total, facetCounts }, allCities] = await Promise.all([
+    searchVehicles("", { city: searchCity }, { page: 1, perPage: 24, includeFacets: true }),
     getCitiesWithCounts()
   ]);
 
@@ -91,8 +93,16 @@ export default async function LocationPage({
   const displayCity = meta.title;
   const state = meta.state;
 
-  // Category breakdown from results
-  const categories = Array.from(new Set(vehicles.map((v) => v.category))).slice(0, 4);
+  // Category breakdown from full location facet counts (fallback to initial slice)
+  const facetCategoryEntries = Object.entries(facetCounts?.category ?? {})
+    .filter(([, count]) => count > 0)
+    .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+    .map(([cat]) => cat);
+  const categories = (
+    facetCategoryEntries.length > 0
+      ? facetCategoryEntries
+      : Array.from(new Set(vehicles.map((v) => v.category)))
+  ).slice(0, 4);
   const priceRange =
     vehicles.length > 0
       ? {
@@ -179,8 +189,20 @@ export default async function LocationPage({
                 </div>
                 {categories.length > 0 && (
                   <div className="flex items-center gap-2 text-sm text-slate-300">
-                    <Filter className="h-4 w-4 text-amber-400" />
-                    <span>{categories.join(" · ")}</span>
+                    <Filter className="h-4 w-4 text-amber-400 shrink-0" />
+                    <span className="flex flex-wrap items-center gap-x-1.5 gap-y-1">
+                      {categories.map((cat, idx) => (
+                        <span key={cat} className="inline-flex items-center gap-1.5">
+                          {idx > 0 && <span aria-hidden="true">·</span>}
+                          <Link
+                            href={`/locations/${slug}?type=${encodeURIComponent(toLocationTypeQueryValue(cat))}#location-results`}
+                            className="hover:text-amber-300 underline decoration-amber-400/40 underline-offset-4 transition-colors"
+                          >
+                            {cat}
+                          </Link>
+                        </span>
+                      ))}
+                    </span>
                   </div>
                 )}
               </div>
@@ -199,49 +221,31 @@ export default async function LocationPage({
           </section>
         )}
 
-        {/* Results */}
-        <section className="mx-auto max-w-7xl px-4 py-6 lg:py-10 sm:px-6 lg:px-8">
-          {vehicles.length > 0 ? (
-            <>
-              <div className="flex items-center justify-between mb-6">
-                <p className="text-sm text-slate-500 font-medium">
-                  Showing <span className="font-bold text-slate-900">{vehicles.length}</span> of{" "}
-                  <span className="font-bold text-slate-900">{total}</span> vehicles
-                </p>
-                <Link
-                  href={`/search?city=${encodeURIComponent(searchCity)}`}
-                  className="inline-flex items-center gap-2 text-sm font-semibold text-amber-600 hover:text-amber-700 transition-colors"
-                >
-                  Refine with filters →
-                </Link>
-              </div>
-
-              <div className="grid gap-6 md:grid-cols-2 lg:grid-cols-3">
-                {vehicles.map((vehicle, index) => (
-                  <VehicleCard key={vehicle.id} vehicle={vehicle} priority={index < 3} />
-                ))}
-              </div>
-
-              {total > 24 && (
-                <div className="mt-10 text-center">
-                  <Link
-                    href={`/search?city=${encodeURIComponent(searchCity)}`}
-                    className="inline-flex items-center gap-2 rounded-2xl bg-slate-950 px-6 py-3.5 text-sm font-bold text-white hover:bg-slate-800 transition-colors"
-                  >
-                    View all {total} vehicles <ArrowLeft className="h-4 w-4 rotate-180" />
-                  </Link>
-                </div>
-              )}
-            </>
-          ) : (
-            <EmptyState
-              title={`No vehicles listed in ${displayCity} yet`}
-              description="We don't have any verified listings here yet. Try searching nearby cities or browse all available locations."
-              actionHref="/locations"
-              actionLabel="Browse all locations"
-            />
-          )}
-        </section>
+        {/* Results + Location-Scoped Filters */}
+        <Suspense
+          fallback={
+            <section className="mx-auto max-w-7xl px-4 py-6 lg:py-10 sm:px-6 lg:px-8">
+              <p className="text-sm text-slate-500 font-medium">
+                Showing {vehicles.length} of {total} vehicles
+              </p>
+            </section>
+          }
+        >
+          <LocationFilterResults
+            basePath={`/locations/${slug}`}
+            locationLabel={displayCity}
+            searchCity={searchCity}
+            initialVehicles={vehicles}
+            initialTotal={total}
+            initialFacetCounts={facetCounts}
+            baseRobotsContent={formatRobotsContent(cityRobots(total))}
+            priorityCount={3}
+            unfilteredEmptyTitle={`No vehicles listed in ${displayCity} yet`}
+            unfilteredEmptyDescription="We don't have any verified listings here yet. Try searching nearby cities or browse all available locations."
+            unfilteredEmptyHref="/locations"
+            unfilteredEmptyLabel="Browse all locations"
+          />
+        </Suspense>
 
         {/* FAQ Section */}
         <section className="bg-white border-t border-slate-200 py-12 px-4 sm:px-6 lg:px-8">

@@ -1,6 +1,7 @@
 "use client";
 
-import { useCallback, useState, useEffect, useRef, useMemo, type ReactNode } from "react";
+import { useState, useEffect, useRef, useMemo, type ReactNode } from "react";
+import { PriceRangeControl } from "@/components/search/price-range-control";
 import {
   ChevronDown,
   X,
@@ -184,9 +185,8 @@ function FilterSection({
           )}
         </div>
         <ChevronDown
-          className={`h-4 w-4 text-slate-400 shrink-0 transition-transform ${
-            isExpanded ? "rotate-180" : ""
-          }`}
+          className={`h-4 w-4 text-slate-400 shrink-0 transition-transform ${isExpanded ? "rotate-180" : ""
+            }`}
         />
       </button>
       {isExpanded && <div className="pb-4 pt-0.5">{children}</div>}
@@ -221,46 +221,9 @@ export function FilterSidebar({
   const [remoteLoading, setRemoteLoading] = useState(false);
   const locationBoxRef = useRef<HTMLDivElement>(null);
 
-  // Price inputs & slider state: decouple 60fps live drag values from committed URL/API filters
   const priceMode: PriceModeFilter = normalized.priceMode;
   const maxCeiling = priceMode === "weekly" ? WEEKLY_PRICE_MAX : DAILY_PRICE_MAX;
   const sliderStep = priceMode === "weekly" ? 25 : 5;
-  const committedMin = normalized.minPrice ?? 0;
-  const committedMax = Math.min(normalized.maxPrice ?? maxCeiling, maxCeiling);
-
-  const [liveRange, setLiveRange] = useState<{
-    mode: PriceModeFilter;
-    min: number;
-    max: number;
-  } | null>(null);
-  const activeLiveRange = liveRange && liveRange.mode === priceMode ? liveRange : null;
-  const displayMin = activeLiveRange
-    ? Math.max(0, Math.min(activeLiveRange.min, maxCeiling))
-    : committedMin;
-  const displayMax = activeLiveRange
-    ? Math.max(displayMin, Math.min(activeLiveRange.max, maxCeiling))
-    : committedMax;
-
-  const [draftMin, setDraftMin] = useState<string | null>(null);
-  const [draftMax, setDraftMax] = useState<string | null>(null);
-  const minInput = draftMin ?? String(displayMin);
-  const maxInput = draftMax ?? String(displayMax);
-
-  const priceCommitTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const pendingRangeRef = useRef<{ mode: PriceModeFilter; min: number; max: number } | null>(null);
-
-  const clearPendingPriceCommit = useCallback(() => {
-    if (priceCommitTimerRef.current !== null) {
-      clearTimeout(priceCommitTimerRef.current);
-      priceCommitTimerRef.current = null;
-    }
-  }, []);
-
-  useEffect(() => {
-    return () => {
-      clearPendingPriceCommit();
-    };
-  }, [clearPendingPriceCommit]);
 
   useEffect(() => {
     function handleOutside(e: MouseEvent) {
@@ -331,11 +294,6 @@ export function FilterSidebar({
   };
 
   const clearAllFilters = () => {
-    clearPendingPriceCommit();
-    pendingRangeRef.current = null;
-    setLiveRange(null);
-    setDraftMin(null);
-    setDraftMax(null);
     setLocationQuery("");
     onFilterChange({});
   };
@@ -434,58 +392,11 @@ export function FilterSidebar({
 
   const handlePriceModeChange = (mode: PriceModeFilter) => {
     if (mode === priceMode) return;
-    clearPendingPriceCommit();
-    pendingRangeRef.current = null;
-    setLiveRange(null);
-    setDraftMin(null);
-    setDraftMax(null);
     applyFilters({
       priceMode: mode,
       minPrice: undefined,
       maxPrice: undefined,
     });
-  };
-
-  const commitPriceRange = (nextMin: number, nextMax: number) => {
-    clearPendingPriceCommit();
-    pendingRangeRef.current = null;
-    const safeMin = Math.max(0, Math.min(Math.floor(nextMin), maxCeiling));
-    const safeMax = Math.max(safeMin, Math.min(Math.floor(nextMax), maxCeiling));
-    setLiveRange(null);
-    setDraftMin(null);
-    setDraftMax(null);
-    if (safeMin === committedMin && safeMax === committedMax) {
-      return;
-    }
-    applyFilters({
-      priceMode,
-      minPrice: safeMin > 0 ? safeMin : undefined,
-      maxPrice: safeMax < maxCeiling ? safeMax : undefined,
-    });
-  };
-
-  const schedulePriceCommit = (nextMin: number, nextMax: number, delayMs = 280) => {
-    const safeMin = Math.max(0, Math.min(Math.floor(nextMin), maxCeiling));
-    const safeMax = Math.max(safeMin, Math.min(Math.floor(nextMax), maxCeiling));
-    const nextRange = { mode: priceMode, min: safeMin, max: safeMax };
-    setLiveRange(nextRange);
-    pendingRangeRef.current = nextRange;
-    clearPendingPriceCommit();
-    priceCommitTimerRef.current = setTimeout(() => {
-      priceCommitTimerRef.current = null;
-      const pending = pendingRangeRef.current;
-      if (pending && pending.mode === priceMode) {
-        commitPriceRange(pending.min, pending.max);
-      }
-    }, delayMs);
-  };
-
-  const flushPendingPriceCommit = () => {
-    clearPendingPriceCommit();
-    const pending = pendingRangeRef.current;
-    if (pending && pending.mode === priceMode) {
-      commitPriceRange(pending.min, pending.max);
-    }
   };
 
   const toggleSeat = (seatVal: number) => {
@@ -619,10 +530,6 @@ export function FilterSidebar({
     );
   }, [fuelFacet, normalized.fuels]);
 
-  // Dual slider percentage positions (bound to live drag values for 60fps feedback)
-  const minPercent = Math.round((displayMin / maxCeiling) * 100);
-  const maxPercent = Math.round((displayMax / maxCeiling) * 100);
-
   const locationScopeLabel =
     normalized.locationMode === "specific" && normalized.locations.length > 0
       ? `(${normalized.locations.length} selected)`
@@ -660,22 +567,20 @@ export function FilterSidebar({
             <button
               type="button"
               onClick={() => handleLocationModeChange("all_australia")}
-              className={`rounded-md px-2 py-1.5 text-xs font-semibold transition-all ${
-                normalized.locationMode === "all_australia"
-                  ? "bg-[#ea580c] text-white shadow-sm"
-                  : "text-slate-600 hover:text-slate-900"
-              }`}
+              className={`rounded-md px-2 py-1.5 text-xs font-semibold transition-all ${normalized.locationMode === "all_australia"
+                ? "bg-[#ea580c] text-white shadow-sm"
+                : "text-slate-600 hover:text-slate-900"
+                }`}
             >
               All Australia ({allAustraliaCount})
             </button>
             <button
               type="button"
               onClick={() => handleLocationModeChange("specific")}
-              className={`rounded-md px-2 py-1.5 text-xs font-semibold transition-all ${
-                normalized.locationMode === "specific"
-                  ? "bg-[#ea580c] text-white shadow-sm"
-                  : "text-slate-600 hover:text-slate-900"
-              }`}
+              className={`rounded-md px-2 py-1.5 text-xs font-semibold transition-all ${normalized.locationMode === "specific"
+                ? "bg-[#ea580c] text-white shadow-sm"
+                : "text-slate-600 hover:text-slate-900"
+                }`}
             >
               Specific Locations
               {normalized.locations.length > 0 ? ` (${normalized.locations.length})` : ""}
@@ -818,11 +723,10 @@ export function FilterSidebar({
             type="button"
             onClick={() => toggleCategory("ALL")}
             aria-pressed={normalized.categories.length === 0}
-            className={`flex flex-col items-center justify-center rounded-xl border px-1 py-2 text-center transition-all ${
-              normalized.categories.length === 0
-                ? "border-[#ea580c] bg-orange-50/70 text-[#ea580c] shadow-xs"
-                : "border-slate-200 bg-white text-slate-700 hover:border-slate-300"
-            }`}
+            className={`flex flex-col items-center justify-center rounded-xl border px-1 py-2 text-center transition-all ${normalized.categories.length === 0
+              ? "border-[#ea580c] bg-orange-50/70 text-[#ea580c] shadow-xs"
+              : "border-slate-200 bg-white text-slate-700 hover:border-slate-300"
+              }`}
           >
             <VehicleTypeIcon type="All" active={normalized.categories.length === 0} />
             <span className="mt-1 text-[10px] font-bold leading-tight">All</span>
@@ -840,11 +744,10 @@ export function FilterSidebar({
                 type="button"
                 onClick={() => toggleCategory(cat.value)}
                 aria-pressed={active}
-                className={`flex flex-col items-center justify-center rounded-xl border px-1 py-2 text-center transition-all ${
-                  active
-                    ? "border-[#ea580c] bg-orange-50/70 text-[#ea580c] shadow-xs"
-                    : "border-slate-200 bg-white text-slate-700 hover:border-slate-300"
-                }`}
+                className={`flex flex-col items-center justify-center rounded-xl border px-1 py-2 text-center transition-all ${active
+                  ? "border-[#ea580c] bg-orange-50/70 text-[#ea580c] shadow-xs"
+                  : "border-slate-200 bg-white text-slate-700 hover:border-slate-300"
+                  }`}
               >
                 <VehicleTypeIcon type={cat.value} active={active} />
                 <span className="mt-1 text-[10px] font-semibold leading-tight line-clamp-2">
@@ -881,11 +784,10 @@ export function FilterSidebar({
                 type="button"
                 onClick={() => handleRentalPeriodChange(opt.value)}
                 aria-pressed={active}
-                className={`rounded-lg border px-2 py-2 text-xs font-semibold transition-all text-center ${
-                  active
-                    ? "border-[#ea580c] bg-orange-50/80 text-[#c2410c]"
-                    : "border-slate-200 bg-white text-slate-700 hover:border-slate-300"
-                }`}
+                className={`rounded-lg border px-2 py-2 text-xs font-semibold transition-all text-center ${active
+                  ? "border-[#ea580c] bg-orange-50/80 text-[#c2410c]"
+                  : "border-slate-200 bg-white text-slate-700 hover:border-slate-300"
+                  }`}
               >
                 {opt.label} ({opt.count})
               </button>
@@ -908,170 +810,39 @@ export function FilterSidebar({
             <button
               type="button"
               onClick={() => handlePriceModeChange("daily")}
-              className={`rounded-md py-1.5 text-xs font-semibold transition-all ${
-                priceMode === "daily"
-                  ? "bg-[#ea580c] text-white shadow-sm"
-                  : "text-slate-600 hover:text-slate-900"
-              }`}
+              className={`rounded-md py-1.5 text-xs font-semibold transition-all ${priceMode === "daily"
+                ? "bg-[#ea580c] text-white shadow-sm"
+                : "text-slate-600 hover:text-slate-900"
+                }`}
             >
               Daily Rate
             </button>
             <button
               type="button"
               onClick={() => handlePriceModeChange("weekly")}
-              className={`rounded-md py-1.5 text-xs font-semibold transition-all ${
-                priceMode === "weekly"
-                  ? "bg-[#ea580c] text-white shadow-sm"
-                  : "text-slate-600 hover:text-slate-900"
-              }`}
+              className={`rounded-md py-1.5 text-xs font-semibold transition-all ${priceMode === "weekly"
+                ? "bg-[#ea580c] text-white shadow-sm"
+                : "text-slate-600 hover:text-slate-900"
+                }`}
             >
               Weekly Rate
             </button>
           </div>
 
-          {/* Min / Max AUD inputs */}
-          <div className="grid grid-cols-2 gap-2.5">
-            <div>
-              <label
-                htmlFor="filter-price-min"
-                className="block text-[11px] font-medium text-slate-500 mb-1"
-              >
-                Min ($/{priceMode === "weekly" ? "week" : "day"})
-              </label>
-              <div className="relative">
-                <span className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-xs font-semibold text-slate-500">
-                  $
-                </span>
-                <input
-                  id="filter-price-min"
-                  type="number"
-                  min={0}
-                  max={displayMax}
-                  step={sliderStep}
-                  value={minInput}
-                  onBlur={() => {
-                    setDraftMin(null);
-                    flushPendingPriceCommit();
-                  }}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter") {
-                      flushPendingPriceCommit();
-                    }
-                  }}
-                  onChange={(e) => {
-                    const raw = e.target.value;
-                    setDraftMin(raw);
-                    if (raw === "") {
-                      schedulePriceCommit(0, displayMax, 300);
-                      return;
-                    }
-                    const parsed = Number(raw);
-                    if (Number.isFinite(parsed) && parsed >= 0) {
-                      schedulePriceCommit(Math.min(parsed, displayMax), displayMax, 300);
-                    }
-                  }}
-                  className="w-full rounded-lg border border-slate-200 bg-white pl-6 pr-2 py-1.5 text-xs font-semibold text-slate-900 focus:border-[#ea580c] focus:outline-none focus:ring-2 focus:ring-[#ea580c]/20"
-                />
-              </div>
-            </div>
-            <div>
-              <label
-                htmlFor="filter-price-max"
-                className="block text-[11px] font-medium text-slate-500 mb-1"
-              >
-                Max ($/{priceMode === "weekly" ? "week" : "day"})
-              </label>
-              <div className="relative">
-                <span className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-xs font-semibold text-slate-500">
-                  $
-                </span>
-                <input
-                  id="filter-price-max"
-                  type="number"
-                  min={displayMin}
-                  max={maxCeiling}
-                  step={sliderStep}
-                  value={maxInput}
-                  onBlur={() => {
-                    setDraftMax(null);
-                    flushPendingPriceCommit();
-                  }}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter") {
-                      flushPendingPriceCommit();
-                    }
-                  }}
-                  onChange={(e) => {
-                    const raw = e.target.value;
-                    setDraftMax(raw);
-                    if (raw === "") {
-                      schedulePriceCommit(displayMin, maxCeiling, 300);
-                      return;
-                    }
-                    const parsed = Number(raw);
-                    if (Number.isFinite(parsed) && parsed >= 0) {
-                      schedulePriceCommit(displayMin, Math.max(parsed, displayMin), 300);
-                    }
-                  }}
-                  className="w-full rounded-lg border border-slate-200 bg-white pl-6 pr-2 py-1.5 text-xs font-semibold text-slate-900 focus:border-[#ea580c] focus:outline-none focus:ring-2 focus:ring-[#ea580c]/20"
-                />
-              </div>
-            </div>
-          </div>
-
-          {/* Dual-Ended Synchronised Range Slider */}
-          <div className="relative h-6 flex items-center pt-1">
-            <div className="relative h-1.5 w-full rounded-full bg-slate-200">
-              <div
-                className="absolute h-full rounded-full bg-[#ea580c]"
-                style={{
-                  left: `${minPercent}%`,
-                  width: `${Math.max(0, maxPercent - minPercent)}%`,
-                }}
-              />
-            </div>
-            <input
-              type="range"
-              aria-label={`Minimum ${priceMode} price`}
-              min={0}
-              max={maxCeiling}
-              step={sliderStep}
-              value={displayMin}
-              onChange={(e) => {
-                const nextMin = Math.min(Number(e.target.value), displayMax);
-                setDraftMin(null);
-                schedulePriceCommit(nextMin, displayMax);
-              }}
-              onPointerUp={flushPendingPriceCommit}
-              onMouseUp={flushPendingPriceCommit}
-              onTouchEnd={flushPendingPriceCommit}
-              onKeyUp={flushPendingPriceCommit}
-              onBlur={flushPendingPriceCommit}
-              className="pointer-events-none absolute inset-x-0 w-full appearance-none bg-transparent [&::-webkit-slider-thumb]:pointer-events-auto [&::-webkit-slider-thumb]:h-4 [&::-webkit-slider-thumb]:w-4 [&::-webkit-slider-thumb]:appearance-none [&::-webkit-slider-thumb]:rounded-full [&::-webkit-slider-thumb]:bg-[#ea580c] [&::-webkit-slider-thumb]:border-2 [&::-webkit-slider-thumb]:border-white [&::-webkit-slider-thumb]:shadow-md [&::-moz-range-thumb]:pointer-events-auto [&::-moz-range-thumb]:h-4 [&::-moz-range-thumb]:w-4 [&::-moz-range-thumb]:rounded-full [&::-moz-range-thumb]:bg-[#ea580c] [&::-moz-range-thumb]:border-2 [&::-moz-range-thumb]:border-white"
-            />
-            <input
-              type="range"
-              aria-label={`Maximum ${priceMode} price`}
-              min={0}
-              max={maxCeiling}
-              step={sliderStep}
-              value={displayMax}
-              onChange={(e) => {
-                const nextMax = Math.max(Number(e.target.value), displayMin);
-                setDraftMax(null);
-                schedulePriceCommit(displayMin, nextMax);
-              }}
-              onPointerUp={flushPendingPriceCommit}
-              onMouseUp={flushPendingPriceCommit}
-              onTouchEnd={flushPendingPriceCommit}
-              onKeyUp={flushPendingPriceCommit}
-              onBlur={flushPendingPriceCommit}
-              className="pointer-events-none absolute inset-x-0 w-full appearance-none bg-transparent [&::-webkit-slider-thumb]:pointer-events-auto [&::-webkit-slider-thumb]:h-4 [&::-webkit-slider-thumb]:w-4 [&::-webkit-slider-thumb]:appearance-none [&::-webkit-slider-thumb]:rounded-full [&::-webkit-slider-thumb]:bg-[#ea580c] [&::-webkit-slider-thumb]:border-2 [&::-webkit-slider-thumb]:border-white [&::-webkit-slider-thumb]:shadow-md [&::-moz-range-thumb]:pointer-events-auto [&::-moz-range-thumb]:h-4 [&::-moz-range-thumb]:w-4 [&::-moz-range-thumb]:rounded-full [&::-moz-range-thumb]:bg-[#ea580c] [&::-moz-range-thumb]:border-2 [&::-moz-range-thumb]:border-white"
-            />
-          </div>
-          <p className="text-[11px] text-slate-400">
-            AUD · {priceMode === "weekly" ? "Uses actual stored weekly rates" : "Daily rental rates"}
-          </p>
+          <PriceRangeControl
+            priceMode={priceMode}
+            minPrice={normalized.minPrice}
+            maxPrice={normalized.maxPrice}
+            maxCeiling={maxCeiling}
+            step={sliderStep}
+            onCommit={(nextMin, nextMax) =>
+              applyFilters({
+                priceMode,
+                minPrice: nextMin,
+                maxPrice: nextMax,
+              })
+            }
+          />
         </div>
       </FilterSection>
 
@@ -1094,11 +865,10 @@ export function FilterSidebar({
                 type="button"
                 onClick={() => toggleSeat(opt.value)}
                 aria-pressed={active}
-                className={`rounded-lg border px-2.5 py-1.5 text-xs font-medium transition-colors ${
-                  active
-                    ? "border-[#ea580c] bg-orange-50 text-[#c2410c] font-semibold"
-                    : "border-slate-200 text-slate-700 hover:border-slate-300"
-                }`}
+                className={`rounded-lg border px-2.5 py-1.5 text-xs font-medium transition-colors ${active
+                  ? "border-[#ea580c] bg-orange-50 text-[#c2410c] font-semibold"
+                  : "border-slate-200 text-slate-700 hover:border-slate-300"
+                  }`}
               >
                 {opt.label} <span className="text-slate-400">({count})</span>
               </button>

@@ -11,6 +11,7 @@ import {
 export type LocationMode = "all_australia" | "specific";
 export type RentalPeriodFilter = "any" | "daily" | "weekly";
 export type PriceModeFilter = "daily" | "weekly";
+export type SeatRangeBucket = "2-5" | "6-9" | "10+";
 export type ProviderTypeFilter = "verified" | "super_host" | "instant_book";
 export type InclusionFilter =
   | "free_cancellation"
@@ -41,6 +42,7 @@ export interface AdvancedSearchFilters {
   rentalPeriod?: RentalPeriodFilter;
   priceMode?: PriceModeFilter;
   seatOptions?: number[];
+  seatRanges?: SeatRangeBucket[];
   transmissions?: string[];
   fuels?: string[];
   features?: string[];
@@ -81,6 +83,32 @@ export const SEAT_FILTER_OPTIONS = [
   { value: 7, label: "7 Seats" },
   { value: 8, label: "8+ Seats" },
 ] as const;
+
+export const SEAT_RANGE_FILTER_OPTIONS: ReadonlyArray<{
+  value: SeatRangeBucket;
+  label: string;
+}> = [
+  { value: "2-5", label: "2–5 seats" },
+  { value: "6-9", label: "6–9 seats" },
+  { value: "10+", label: "10+ seats" },
+];
+
+export function parseSeatRangeBucket(raw: string | null | undefined): SeatRangeBucket | null {
+  if (!raw) return null;
+  const trimmed = raw.trim();
+  if (trimmed === "2-5" || trimmed === "6-9" || trimmed === "10+") {
+    return trimmed;
+  }
+  return null;
+}
+
+export function normalizeTransmissionValue(raw: string): string {
+  const trimmed = raw.trim();
+  const lower = trimmed.toLowerCase();
+  if (lower === "auto" || lower === "automatic") return "Automatic";
+  if (lower === "manual") return "Manual";
+  return trimmed;
+}
 
 export const TRANSMISSION_FILTER_OPTIONS = [
   { value: "Automatic", label: "Automatic" },
@@ -193,13 +221,21 @@ export function normalizeFilters(filters: AdvancedSearchFilters) {
     ),
   );
 
+  const seatRanges = Array.from(
+    new Set(
+      (filters.seatRanges ?? [])
+        .map((r) => parseSeatRangeBucket(r))
+        .filter((r): r is SeatRangeBucket => r !== null),
+    ),
+  );
+
   const transmissions = Array.from(
     new Set(
       [
         ...(filters.transmissions ?? []),
         ...(filters.transmission ? [filters.transmission] : []),
       ]
-        .map((v) => v.trim())
+        .map((v) => normalizeTransmissionValue(v))
         .filter(Boolean),
     ),
   );
@@ -242,6 +278,7 @@ export function normalizeFilters(filters: AdvancedSearchFilters) {
     minPrice,
     maxPrice,
     seatOptions,
+    seatRanges,
     transmissions,
     fuels,
     features,
@@ -267,6 +304,7 @@ export function countActiveFilters(filters: AdvancedSearchFilters): number {
   if (n.minPrice !== undefined && n.minPrice > 0) count += 1;
   if (n.maxPrice !== undefined) count += 1;
   count += n.seatOptions.length;
+  count += n.seatRanges.length;
   count += n.transmissions.length;
   count += n.fuels.length;
   count += n.features.length;
@@ -321,6 +359,12 @@ export function serializeFiltersToSearchParams(
     params.set("seatOptions", n.seatOptions.join(","));
   }
 
+  if (n.seatRanges.length === 1 && n.seatOptions.length === 0) {
+    params.set("seats", n.seatRanges[0]);
+  } else if (n.seatRanges.length > 0) {
+    params.set("seatRanges", n.seatRanges.join(","));
+  }
+
   if (n.transmissions.length === 1) {
     params.set("transmission", n.transmissions[0]);
   } else if (n.transmissions.length > 1) {
@@ -373,20 +417,37 @@ export function parseFiltersFromSearchParams(
   const categories = Array.from(
     new Set([
       ...parseCsvParam(getParam("categories")),
+      ...parseCsvParam(getParam("type")),
       ...(getParam("category") ? [getParam("category")!.trim()] : []),
+    ]),
+  );
+
+  const seatsParam = getParam("seats");
+  const seatRanges = Array.from(
+    new Set([
+      ...parseCsvParam(getParam("seatRanges"))
+        .map((v) => parseSeatRangeBucket(v))
+        .filter((v): v is SeatRangeBucket => v !== null),
+      ...parseCsvParam(seatsParam)
+        .map((v) => parseSeatRangeBucket(v))
+        .filter((v): v is SeatRangeBucket => v !== null),
     ]),
   );
 
   const seatOptionsRaw = [
     ...parseCsvParam(getParam("seatOptions")).map((v) => parseInt(v, 10)),
-    ...(getParam("seats") ? [parseInt(getParam("seats")!, 10)] : []),
+    ...(!parseSeatRangeBucket(seatsParam) && seatsParam ? [parseInt(seatsParam, 10)] : []),
   ].filter((n) => Number.isInteger(n) && n >= 2 && n <= 12);
 
   const transmissions = Array.from(
-    new Set([
-      ...parseCsvParam(getParam("transmissions")),
-      ...(getParam("transmission") ? [getParam("transmission")!.trim()] : []),
-    ]),
+    new Set(
+      [
+        ...parseCsvParam(getParam("transmissions")),
+        ...(getParam("transmission") ? [getParam("transmission")!.trim()] : []),
+      ]
+        .map((v) => normalizeTransmissionValue(v))
+        .filter(Boolean),
+    ),
   );
 
   const fuels = Array.from(
@@ -450,6 +511,7 @@ export function parseFiltersFromSearchParams(
         : undefined,
     seatOptions: seatOptionsRaw.length > 0 ? Array.from(new Set(seatOptionsRaw)) : undefined,
     seats: seatOptionsRaw.length === 1 ? seatOptionsRaw[0] : undefined,
+    seatRanges: seatRanges.length > 0 ? seatRanges : undefined,
     transmissions: transmissions.length > 0 ? transmissions : undefined,
     transmission: transmissions.length === 1 ? transmissions[0] : undefined,
     fuels: fuels.length > 0 ? fuels : undefined,
@@ -464,19 +526,29 @@ export function parseFiltersFromSearchParams(
 }
 
 function categoryMatches(vehicleCategory: string, selectedCategory: string): boolean {
-  const vCat = vehicleCategory.trim().toLowerCase();
-  const sCat = selectedCategory.trim().toLowerCase();
-  if (sCat === "sports" || sCat === "sports car" || sCat === "sports-car") {
+  const vCat = vehicleCategory.trim().toLowerCase().replace(/[-_]+/g, " ");
+  const sCat = selectedCategory.trim().toLowerCase().replace(/[-_]+/g, " ");
+  if (sCat === "sports" || sCat === "sports car") {
     return vCat.includes("sports");
   }
   return vCat === sCat;
 }
 
-function seatsMatch(vehicleSeats: number, selectedSeats: number[]): boolean {
-  if (selectedSeats.length === 0) return true;
-  return selectedSeats.some((opt) =>
+function seatsMatch(
+  vehicleSeats: number,
+  selectedSeats: number[],
+  selectedRanges: SeatRangeBucket[] = [],
+): boolean {
+  if (selectedSeats.length === 0 && selectedRanges.length === 0) return true;
+  const matchesDiscrete = selectedSeats.some((opt) =>
     opt >= 8 ? vehicleSeats >= 8 : vehicleSeats === opt,
   );
+  const matchesRange = selectedRanges.some((bucket) => {
+    if (bucket === "2-5") return vehicleSeats >= 2 && vehicleSeats <= 5;
+    if (bucket === "6-9") return vehicleSeats >= 6 && vehicleSeats <= 9;
+    return vehicleSeats >= 10;
+  });
+  return matchesDiscrete || matchesRange;
 }
 
 export type FilterDimension =
@@ -595,8 +667,8 @@ export function matchesVehicleFilters(
   }
 
   // Seats filter
-  if (excludeDimension !== "seats" && n.seatOptions.length > 0) {
-    if (!seatsMatch(vehicle.seats, n.seatOptions)) return false;
+  if (excludeDimension !== "seats" && (n.seatOptions.length > 0 || n.seatRanges.length > 0)) {
+    if (!seatsMatch(vehicle.seats, n.seatOptions, n.seatRanges)) return false;
   }
 
   // Transmission filter
@@ -678,7 +750,16 @@ export function computeFacetCounts(
   }
   const categoryCounts: Record<string, number> = {};
   const rentalPeriodCounts: Record<string, number> = { any: 0, daily: 0, weekly: 0 };
-  const seatCounts: Record<string, number> = { "2": 0, "4": 0, "5": 0, "7": 0, "8": 0 };
+  const seatCounts: Record<string, number> = {
+    "2": 0,
+    "4": 0,
+    "5": 0,
+    "7": 0,
+    "8": 0,
+    "2-5": 0,
+    "6-9": 0,
+    "10+": 0,
+  };
   const transmissionCounts: Record<string, number> = {};
   const fuelCounts: Record<string, number> = {};
   const featureCounts: Record<string, number> = {};
@@ -736,6 +817,13 @@ export function computeFacetCounts(
         seatCounts["8"] = (seatCounts["8"] ?? 0) + 1;
       } else if (seatCounts[String(v.seats)] !== undefined) {
         seatCounts[String(v.seats)] += 1;
+      }
+      if (v.seats >= 2 && v.seats <= 5) {
+        seatCounts["2-5"] = (seatCounts["2-5"] ?? 0) + 1;
+      } else if (v.seats >= 6 && v.seats <= 9) {
+        seatCounts["6-9"] = (seatCounts["6-9"] ?? 0) + 1;
+      } else if (v.seats >= 10) {
+        seatCounts["10+"] = (seatCounts["10+"] ?? 0) + 1;
       }
     }
 
