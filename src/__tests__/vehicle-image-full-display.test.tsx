@@ -120,21 +120,52 @@ describe("Global Vehicle Image System — Full-Image Display & Regression Protec
   });
 
   describe("3. Supabase Storage Image Loader & Transformation Policy", () => {
-    it("rewrites Supabase Storage URLs with resize=contain and never resize=cover", () => {
-      const rawSupabaseUrl =
-        "https://xyzcompany.supabase.co/storage/v1/object/public/vehicle-images/org-123/hiace-portrait.jpg";
-      const transformedUrl = customImageLoader({
-        src: rawSupabaseUrl,
-        width: 820,
-        quality: 80,
-      });
+    it("serves direct Supabase public object URLs by default so Free-tier anon visitors do not hit 403 transform endpoints", () => {
+      const prev = process.env.NEXT_PUBLIC_SUPABASE_IMAGE_TRANSFORMATIONS;
+      delete process.env.NEXT_PUBLIC_SUPABASE_IMAGE_TRANSFORMATIONS;
+      try {
+        const rawSupabaseUrl =
+          "https://xyzcompany.supabase.co/storage/v1/object/public/vehicle-images/org-123/hiace-portrait.jpg";
+        const resolvedUrl = customImageLoader({
+          src: rawSupabaseUrl,
+          width: 820,
+          quality: 80,
+        });
 
-      expect(transformedUrl).toContain("/storage/v1/render/image/public/vehicle-images/org-123/hiace-portrait.jpg");
-      expect(transformedUrl).toContain("width=820");
-      expect(transformedUrl).toContain("resize=contain");
-      // MUST NOT contain resize=cover
-      expect(transformedUrl).not.toContain("resize=cover");
-      expect(transformedUrl).toContain("quality=80");
+        expect(resolvedUrl).toBe(rawSupabaseUrl);
+        expect(resolvedUrl).toContain("/storage/v1/object/public/vehicle-images/org-123/hiace-portrait.jpg");
+      } finally {
+        if (prev !== undefined) {
+          process.env.NEXT_PUBLIC_SUPABASE_IMAGE_TRANSFORMATIONS = prev;
+        }
+      }
+    });
+
+    it("rewrites Supabase Storage URLs with resize=contain and never resize=cover when transformations are enabled", () => {
+      const prev = process.env.NEXT_PUBLIC_SUPABASE_IMAGE_TRANSFORMATIONS;
+      process.env.NEXT_PUBLIC_SUPABASE_IMAGE_TRANSFORMATIONS = "true";
+      try {
+        const rawSupabaseUrl =
+          "https://xyzcompany.supabase.co/storage/v1/object/public/vehicle-images/org-123/hiace-portrait.jpg";
+        const transformedUrl = customImageLoader({
+          src: rawSupabaseUrl,
+          width: 820,
+          quality: 80,
+        });
+
+        expect(transformedUrl).toContain("/storage/v1/render/image/public/vehicle-images/org-123/hiace-portrait.jpg");
+        expect(transformedUrl).toContain("width=820");
+        expect(transformedUrl).toContain("resize=contain");
+        // MUST NOT contain resize=cover
+        expect(transformedUrl).not.toContain("resize=cover");
+        expect(transformedUrl).toContain("quality=80");
+      } finally {
+        if (prev === undefined) {
+          delete process.env.NEXT_PUBLIC_SUPABASE_IMAGE_TRANSFORMATIONS;
+        } else {
+          process.env.NEXT_PUBLIC_SUPABASE_IMAGE_TRANSFORMATIONS = prev;
+        }
+      }
     });
 
     it("bypasses rewriting for signed and authenticated Supabase storage URLs", () => {

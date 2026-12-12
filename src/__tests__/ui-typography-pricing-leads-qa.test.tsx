@@ -29,6 +29,13 @@ vi.mock("@/app/admin/leads/actions", () => ({
   shareLeadWithVendorsAction: vi.fn(async () => ({ success: true, shared: [] })),
 }));
 
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({
+    refresh: vi.fn(),
+    push: vi.fn(),
+  }),
+}));
+
 afterEach(() => {
   cleanup();
 });

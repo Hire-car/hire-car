@@ -1,14 +1,24 @@
 "use client";
 
 /* eslint-disable @typescript-eslint/no-explicit-any, @next/next/no-img-element */
-import { useActionState, useRef, useState } from "react";
+import { startTransition, useActionState, useEffect, useRef, useState } from "react";
+import { useRouter } from "next/navigation";
 import { updateBrandProfile } from "./actions";
 import { ImageIcon } from "lucide-react";
 
 export function BrandForm({ organizationId, defaultBio, defaultLogoUrl }: { organizationId: string, defaultBio?: string | null, defaultLogoUrl?: string | null }) {
+  const router = useRouter();
   const [state, formAction, isPending] = useActionState<any, FormData>(updateBrandProfile, { error: null });
   const [logoPreview, setLogoPreview] = useState<string | null>(defaultLogoUrl || null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (state?.success) {
+      startTransition(() => {
+        router.refresh();
+      });
+    }
+  }, [state?.success, router]);
 
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];

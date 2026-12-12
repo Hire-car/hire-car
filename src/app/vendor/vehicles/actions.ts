@@ -1,8 +1,7 @@
 "use server";
 
-import { revalidatePath, revalidateTag as nextRevalidateTag } from "next/cache";
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-const revalidateTag = (tag: string) => (nextRevalidateTag as any)(tag);
+import { revalidatePath } from "next/cache";
+import { safeInvalidateTag } from "@/lib/cache/safe-cache";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { requireUser } from "@/lib/security/auth";
 import {
@@ -13,7 +12,47 @@ import { vehicleSchema } from "@/lib/validation/schemas";
 import { uniqueSlug } from "@/lib/slug";
 import { invalidatePseoForVehicle } from "@/lib/seo/vehicle-invalidation";
 import { evaluateVehicleListing } from "@/lib/ai/vehicle-moderation";
-import { processSearchIndexJobs } from "@/lib/search/typesense";
+import { deleteVehicleDocument, processSearchIndexJobs } from "@/lib/search/typesense";
+import { promoteVehicleImagesToPublicBucket } from "@/lib/storage/vehicle-images";
+
+const inFlightVehicleCreates = new Map<string, Promise<VehicleActionResult>>();
+
+function isMissingVehicleColumnError(
+  error: { code?: string | null; message?: string | null } | null | undefined,
+): boolean {
+  if (!error) return false;
+  return (
+    error.code === "42703" ||
+    error.code === "PGRST204" ||
+    error.code === "22P02" ||
+    Boolean(
+      error.message?.includes("suburb") ||
+        error.message?.includes("is_deleted") ||
+        error.message?.includes("deleted_at") ||
+        error.message?.includes("invalid input value for enum"),
+    )
+  );
+}
+
+function revalidateVehicleMutationCaches(organizationId: string, userId?: string) {
+  safeInvalidateTag(`vendor-vehicles-${organizationId}`);
+  safeInvalidateTag(`vendor-metrics-${organizationId}`);
+  if (userId) {
+    safeInvalidateTag(`vendor-context-${userId}`);
+  }
+  safeInvalidateTag("vendor-context");
+  safeInvalidateTag("admin-listings");
+  safeInvalidateTag("vehicles");
+  safeInvalidateTag("public");
+  safeInvalidateTag("featured");
+  safeInvalidateTag("stats");
+  revalidatePath("/vendor/vehicles", "page");
+  revalidatePath("/vendor/vehicles", "layout");
+  revalidatePath("/vendor/dashboard");
+  revalidatePath("/admin/listings");
+  revalidatePath("/search");
+  revalidatePath("/");
+}
 
 export async function syncVehicleCompletenessStatus(vehicleId: string, supabase: ReturnType<typeof createAdminClient>) {
   const { data: vehicle } = await supabase.from("vehicles").select("*").eq("id", vehicleId).single();
@@ -62,8 +101,72 @@ export async function syncVehicleCompletenessStatus(vehicleId: string, supabase:
 }
 
 export type VehicleActionResult =
-  | { success: true; vehicleId: string }
+  | { success: true; vehicleId: string; deduplicated?: boolean }
   | { success: false; error: string };
+
+async function findExistingCreatedVehicle(
+  supabase: ReturnType<typeof createAdminClient>,
+  params: {
+    organizationId: string;
+    branchId: string;
+    title: string;
+    make: string;
+    model: string;
+    year: number;
+    pricePerDayAud: number;
+    idempotencyKey: string | null;
+  },
+): Promise<string | null> {
+  if (params.idempotencyKey) {
+    try {
+      const { data: priorAudit } = await supabase
+        .from("audit_logs")
+        .select("resource_id")
+        .eq("action", "vehicle_created")
+        .eq("resource_type", "vehicle")
+        .contains("metadata", { idempotency_key: params.idempotencyKey })
+        .order("created_at", { ascending: false })
+        .limit(1)
+        .maybeSingle();
+
+      if (priorAudit?.resource_id) {
+        return String(priorAudit.resource_id);
+      }
+    } catch {
+      // Fall through cleanly if mock/DB query omits jsonb contains
+    }
+  }
+
+  try {
+    const windowStartIso = new Date(Date.now() - 60_000).toISOString();
+    const { data: recentMatch } = await supabase
+      .from("vehicles")
+      .select("id, status, is_deleted")
+      .eq("organization_id", params.organizationId)
+      .eq("branch_id", params.branchId)
+      .eq("title", params.title)
+      .eq("make", params.make)
+      .eq("model", params.model)
+      .eq("year", params.year)
+      .eq("price_per_day_aud", params.pricePerDayAud)
+      .gte("created_at", windowStartIso)
+      .order("created_at", { ascending: false })
+      .limit(1)
+      .maybeSingle();
+
+    if (
+      recentMatch?.id &&
+      recentMatch.is_deleted !== true &&
+      recentMatch.status !== "deleted"
+    ) {
+      return String(recentMatch.id);
+    }
+  } catch {
+    // Non-fatal on simplified test mocks
+  }
+
+  return null;
+}
 
 export async function createVehicle(formData: FormData): Promise<VehicleActionResult> {
   try {
@@ -71,30 +174,14 @@ export async function createVehicle(formData: FormData): Promise<VehicleActionRe
 
     const organizationId = formData.get("organizationId") as string;
     const branchId = formData.get("branchId") as string;
+    const rawIdempotencyKey = (formData.get("idempotencyKey") as string | null)?.trim() || null;
 
     if (!organizationId || !branchId) {
       return { success: false, error: "Organization and branch are required" };
     }
 
-    // Verify user has permission
     await ensureUserCanManageOrganization(user.id, organizationId);
 
-    // Enforce active subscription and vehicle limit
-    const limitInfo = await getVehicleLimitInfo(organizationId, branchId);
-    if (!limitInfo.hasActiveSubscription) {
-      return {
-        success: false,
-        error: "An active paid subscription (Starter, Growth, or Pro) is required to list vehicles. Please select a plan on the Billing page to get started.",
-      };
-    }
-    if (!limitInfo.canAddMore) {
-      return {
-        success: false,
-        error: `Vehicle limit reached. Your ${limitInfo.planCode} plan allows ${limitInfo.limit} vehicles. Please upgrade to add more.`,
-      };
-    }
-
-    // Validate input
     const parseResult = vehicleSchema.safeParse({
       branchId,
       title: formData.get("title"),
@@ -133,152 +220,196 @@ export async function createVehicle(formData: FormData): Promise<VehicleActionRe
     }
 
     const data = parseResult.data;
-    const supabase = createAdminClient();
+    const lockKey = rawIdempotencyKey
+      ? `${user.id}:${organizationId}:${rawIdempotencyKey}`
+      : `${user.id}:${organizationId}:${branchId}:${data.title}:${data.make}:${data.model}:${data.year}:${data.pricePerDayAud}`;
 
-    // Verify branch belongs to organization and get org status
-    const { data: orgData } = await supabase
-      .from("organizations")
-      .select("status, branches!inner(id)")
-      .eq("id", organizationId)
-      .eq("branches.id", branchId)
-      .single();
-
-    if (!orgData) {
-      return { success: false, error: "Invalid branch or organization" };
+    const existingPromise = inFlightVehicleCreates.get(lockKey);
+    if (existingPromise) {
+      const sharedResult = await existingPromise;
+      return sharedResult.success
+        ? { ...sharedResult, deduplicated: true }
+        : sharedResult;
     }
 
-    let vehicleStatus = "pending";
-    let isAiApproved = true;
-    let aiReason = "";
-    let aiSeverity = "medium";
+    const executeCreate = async (): Promise<VehicleActionResult> => {
+      const supabase = createAdminClient();
 
-    // Run AI Moderation Check
-
-    const moderation = await evaluateVehicleListing({
-      title: data.title,
-      make: data.make,
-      model: data.model,
-      year: data.year,
-      category: data.category,
-      pricePerDayAud: Number(data.pricePerDayAud),
-      notes: data.notes || undefined,
-    });
-
-    if (!moderation.isApproved) {
-      vehicleStatus = "suspended";
-      isAiApproved = false;
-      aiReason = moderation.reason;
-      aiSeverity = moderation.flagSeverity || "medium";
-    }
-
-    // Create vehicle
-    const { data: vehicle, error } = await supabase
-      .from("vehicles")
-      .insert({
-        organization_id: organizationId,
-        branch_id: branchId,
-        slug: uniqueSlug(`${data.make} ${data.model} ${data.year}`),
+      const duplicateId = await findExistingCreatedVehicle(supabase, {
+        organizationId,
+        branchId,
         title: data.title,
         make: data.make,
         model: data.model,
         year: data.year,
-        seats: data.seats,
-        fuel: data.fuel,
-        transmission: data.transmission,
+        pricePerDayAud: data.pricePerDayAud,
+        idempotencyKey: rawIdempotencyKey,
+      });
+
+      if (duplicateId) {
+        return { success: true, vehicleId: duplicateId, deduplicated: true };
+      }
+
+      const limitInfo = await getVehicleLimitInfo(organizationId, branchId);
+      if (!limitInfo.hasActiveSubscription) {
+        return {
+          success: false,
+          error: "An active paid subscription (Starter, Growth, or Pro) is required to list vehicles. Please select a plan on the Billing page to get started.",
+        };
+      }
+      if (!limitInfo.canAddMore) {
+        return {
+          success: false,
+          error: `Vehicle limit reached. Your ${limitInfo.planCode} plan allows ${limitInfo.limit} vehicles. Please upgrade to add more.`,
+        };
+      }
+
+      const { data: orgData } = await supabase
+        .from("organizations")
+        .select("status, branches!inner(id)")
+        .eq("id", organizationId)
+        .eq("branches.id", branchId)
+        .single();
+
+      if (!orgData) {
+        return { success: false, error: "Invalid branch or organization" };
+      }
+
+      let vehicleStatus = "pending";
+      let isAiApproved = true;
+      let aiReason = "";
+      let aiSeverity = "medium";
+
+      const moderation = await evaluateVehicleListing({
+        title: data.title,
+        make: data.make,
+        model: data.model,
+        year: data.year,
         category: data.category,
-        price_per_day_aud: data.pricePerDayAud,
-        offer_price_aud: data.offerPriceAud ?? null,
-        offer_label: data.offerLabel ?? null,
-        daily_distance_limit_km: data.dailyDistanceLimitKm,
-        extra_distance_fee_aud: data.extraDistanceFeeAud,
-        instant_book: data.instantBook,
-        vin: data.vin,
-        license_plate: data.licensePlate,
-        color: data.color,
-        hourly_rate_aud: data.hourlyRateAud,
-        weekly_rate_aud: data.weeklyRateAud,
-        monthly_rate_aud: data.monthlyRateAud,
-        weekend_rate_aud: data.weekendRateAud,
-        notes: data.notes,
-        free_delivery: data.freeDelivery ?? false,
-        free_cancellation: data.freeCancellation ?? false,
-        no_hidden_fees: data.noHiddenFees ?? false,
-        status: vehicleStatus,
-      })
-      .select("id")
-      .single();
+        pricePerDayAud: Number(data.pricePerDayAud),
+        notes: data.notes || undefined,
+      });
 
-    if (error) {
-      if (error.message.includes("idx_vehicles_vin_org") || error.message.includes("vehicles_vin_organization_id_key")) {
-        return { success: false, error: "This VIN is already registered to another vehicle in your fleet." };
+      if (!moderation.isApproved) {
+        vehicleStatus = "suspended";
+        isAiApproved = false;
+        aiReason = moderation.reason;
+        aiSeverity = moderation.flagSeverity || "medium";
       }
-      if (error.message.includes("idx_vehicles_plate_org") || error.message.includes("vehicles_license_plate_organization_id_key")) {
-        return { success: false, error: "This License Plate is already registered to another vehicle in your fleet." };
-      }
-      return { success: false, error: `Failed to create vehicle: ${error.message}` };
-    }
 
-    // Create a fraud flag if AI rejected the listing
-    if (!isAiApproved) {
-      await supabase.from("fraud_flags").insert({
+      const { data: vehicle, error } = await supabase
+        .from("vehicles")
+        .insert({
+          organization_id: organizationId,
+          branch_id: branchId,
+          slug: uniqueSlug(`${data.make} ${data.model} ${data.year}`),
+          title: data.title,
+          make: data.make,
+          model: data.model,
+          year: data.year,
+          seats: data.seats,
+          fuel: data.fuel,
+          transmission: data.transmission,
+          category: data.category,
+          price_per_day_aud: data.pricePerDayAud,
+          offer_price_aud: data.offerPriceAud ?? null,
+          offer_label: data.offerLabel ?? null,
+          daily_distance_limit_km: data.dailyDistanceLimitKm,
+          extra_distance_fee_aud: data.extraDistanceFeeAud,
+          instant_book: data.instantBook,
+          vin: data.vin,
+          license_plate: data.licensePlate,
+          color: data.color,
+          hourly_rate_aud: data.hourlyRateAud,
+          weekly_rate_aud: data.weeklyRateAud,
+          monthly_rate_aud: data.monthlyRateAud,
+          weekend_rate_aud: data.weekendRateAud,
+          notes: data.notes,
+          free_delivery: data.freeDelivery ?? false,
+          free_cancellation: data.freeCancellation ?? false,
+          no_hidden_fees: data.noHiddenFees ?? false,
+          status: vehicleStatus,
+        })
+        .select("id")
+        .single();
+
+      if (error) {
+        if (error.message.includes("idx_vehicles_vin_org") || error.message.includes("vehicles_vin_organization_id_key")) {
+          return { success: false, error: "This VIN is already registered to another vehicle in your fleet." };
+        }
+        if (error.message.includes("idx_vehicles_plate_org") || error.message.includes("vehicles_license_plate_organization_id_key")) {
+          return { success: false, error: "This License Plate is already registered to another vehicle in your fleet." };
+        }
+        return { success: false, error: `Failed to create vehicle: ${error.message}` };
+      }
+
+      if (!isAiApproved) {
+        await supabase.from("fraud_flags").insert({
+          resource_type: "vehicle",
+          resource_id: vehicle.id,
+          severity: aiSeverity,
+          reason: `AI Moderation Auto-Suspension: ${aiReason}`,
+          status: "open",
+        }).then(({ error: e }) => { if (e) console.warn("fraud_flags insert failed:", e.message); });
+      }
+
+      if (data.features && data.features.length > 0) {
+        const featureRows = data.features.map((feature) => ({ vehicle_id: vehicle.id, feature }));
+        await supabase.from("vehicle_features").insert(featureRows)
+          .then(({ error: e }) => { if (e) console.warn("vehicle_features insert failed:", e.message); });
+      }
+
+      await supabase.from("audit_logs").insert({
+        actor_user_id: user.id,
+        action: "vehicle_created",
         resource_type: "vehicle",
         resource_id: vehicle.id,
-        severity: aiSeverity,
-        reason: `AI Moderation Auto-Suspension: ${aiReason}`,
-        status: "open",
-      }).then(({ error: e }) => { if (e) console.warn("fraud_flags insert failed:", e.message); });
-    }
+        metadata: {
+          organization_id: organizationId,
+          branch_id: branchId,
+          ...(rawIdempotencyKey ? { idempotency_key: rawIdempotencyKey } : {}),
+        },
+      }).then(({ error: e }) => { if (e) console.warn("audit_logs insert failed:", e.message); });
 
-    // Persist selected features (vehicle_features is a (vehicle_id, feature) join table)
-    if (data.features && data.features.length > 0) {
-      const featureRows = data.features.map((feature) => ({ vehicle_id: vehicle.id, feature }));
-      await supabase.from("vehicle_features").insert(featureRows)
-        .then(({ error: e }) => { if (e) console.warn("vehicle_features insert failed:", e.message); });
-    }
-
-    // Log audit event (fire and forget - don't fail on this)
-    await supabase.from("audit_logs").insert({
-      actor_user_id: user.id,
-      action: "vehicle_created",
-      resource_type: "vehicle",
-      resource_id: vehicle.id,
-      metadata: { organization_id: organizationId, branch_id: branchId },
-    }).then(({ error: e }) => { if (e) console.warn("audit_logs insert failed:", e.message); });
-
-    // Handle temporary uploaded images
-    const tempImagePathsJson = formData.get("tempImagePaths") as string;
-    if (tempImagePathsJson) {
-      try {
-        const tempImagePaths = JSON.parse(tempImagePathsJson);
-        if (Array.isArray(tempImagePaths) && tempImagePaths.length > 0) {
-          const newImages = tempImagePaths.map((path: string, index: number) => ({
-            vehicle_id: vehicle.id,
-            storage_path: path,
-            alt_text: "",
-            sort_order: index,
-            approved: orgData.status === "approved",
-          }));
-          const { error: imgError } = await supabase.from("vehicle_images").insert(newImages);
-          if (imgError) {
-            console.error("Failed to insert vehicle images:", imgError);
+      const tempImagePathsJson = formData.get("tempImagePaths") as string;
+      if (tempImagePathsJson) {
+        try {
+          const tempImagePaths = JSON.parse(tempImagePathsJson);
+          if (Array.isArray(tempImagePaths) && tempImagePaths.length > 0) {
+            const newImages = tempImagePaths.map((path: string, index: number) => ({
+              vehicle_id: vehicle.id,
+              storage_path: path,
+              alt_text: "",
+              sort_order: index,
+              approved: orgData.status === "approved",
+            }));
+            const { error: imgError } = await supabase.from("vehicle_images").insert(newImages);
+            if (imgError) {
+              console.error("Failed to insert vehicle images:", imgError);
+            } else if (orgData.status === "approved") {
+              await promoteVehicleImagesToPublicBucket(supabase, vehicle.id);
+            }
           }
+        } catch (err) {
+          console.error("Failed to parse tempImagePaths:", err);
         }
-      } catch (err) {
-        console.error("Failed to parse tempImagePaths:", err);
       }
+
+      await syncVehicleCompletenessStatus(vehicle.id, supabase);
+
+      revalidateVehicleMutationCaches(organizationId, user.id);
+      await invalidatePseoForVehicle(supabase, vehicle.id);
+
+      return { success: true, vehicleId: vehicle.id };
+    };
+
+    const runPromise = executeCreate();
+    inFlightVehicleCreates.set(lockKey, runPromise);
+    try {
+      return await runPromise;
+    } finally {
+      inFlightVehicleCreates.delete(lockKey);
     }
-
-    // Sync completeness status based on details and images, and trigger indexing with resolved status
-    await syncVehicleCompletenessStatus(vehicle.id, supabase);
-
-    revalidateTag(`vendor-vehicles-${organizationId}`);
-    revalidateTag(`vendor-metrics-${organizationId}`);
-    revalidatePath("/vendor/vehicles", "page");
-    revalidatePath("/vendor/vehicles", "layout");
-    revalidatePath("/vendor/dashboard");
-    await invalidatePseoForVehicle(supabase, vehicle.id);
-
-    return { success: true, vehicleId: vehicle.id };
   } catch (err) {
     console.error("createVehicle error:", err);
     const message = err instanceof Error ? err.message : "An unexpected error occurred";
@@ -505,7 +636,10 @@ export async function updateVehicle(formData: FormData): Promise<VehicleActionRe
           nextSortOrder++;
           return img;
         });
-        await supabase.from("vehicle_images").insert(newImages);
+        const { error: imgInsertErr } = await supabase.from("vehicle_images").insert(newImages);
+        if (!imgInsertErr && isOrgApproved) {
+          await promoteVehicleImagesToPublicBucket(supabase, vehicleId);
+        }
       }
     } catch (err) {
       console.error("Failed to parse tempImagePaths:", err);
@@ -515,10 +649,7 @@ export async function updateVehicle(formData: FormData): Promise<VehicleActionRe
   // Sync completeness status based on details and images, and sync search index with true resolved status
   await syncVehicleCompletenessStatus(vehicleId, supabase);
 
-  revalidateTag(`vendor-vehicles-${organizationId}`);
-  revalidateTag(`vendor-metrics-${organizationId}`);
-  revalidatePath("/vendor/vehicles", "page");
-  revalidatePath("/vendor/vehicles", "layout");
+  revalidateVehicleMutationCaches(organizationId, user.id);
   revalidatePath(`/vendor/vehicles/${vehicleId}`);
   await invalidatePseoForVehicle(supabase, vehicleId);
 
@@ -543,7 +674,7 @@ export async function deleteVehicle(formData: FormData): Promise<VehicleActionRe
   // Verify vehicle belongs to organization
   const { data: existingVehicle } = await supabase
     .from("vehicles")
-    .select("id")
+    .select("id, status")
     .eq("id", vehicleId)
     .eq("organization_id", organizationId)
     .single();
@@ -552,39 +683,38 @@ export async function deleteVehicle(formData: FormData): Promise<VehicleActionRe
     return { success: false, error: "Vehicle not found or does not belong to your organization" };
   }
 
-  // Fetch image paths BEFORE deleting so we can clean up storage later
-  const { data: images } = await supabase
-    .from("vehicle_images")
-    .select("id, storage_path, approved")
-    .eq("vehicle_id", vehicleId);
-
-  // Delete vehicle FIRST. DB will handle cascading deletions for vehicle_images, leads, etc.
-  const { error } = await supabase.from("vehicles").delete().eq("id", vehicleId);
-
-  if (error) {
-    return { success: false, error: `Failed to delete vehicle: ${error.message}` };
+  if (existingVehicle.status === "deleted" || existingVehicle.status === "archived") {
+    return { success: true, vehicleId, deduplicated: true };
   }
 
-  // Only if DB deletion succeeds, delete from storage
-  if (images && images.length > 0) {
-    const approvedPaths = images.filter((img) => img.approved).map((img) => img.storage_path);
-    const pendingPaths = images.filter((img) => !img.approved).map((img) => img.storage_path);
+  const now = new Date().toISOString();
+  // Soft-delete vehicle to preserve historical booking and lead foreign keys
+  const { error: softDelErr } = await supabase
+    .from("vehicles")
+    .update({
+      status: "deleted",
+      is_deleted: true,
+      deleted_at: now,
+      updated_at: now,
+    })
+    .eq("id", vehicleId);
 
-    if (approvedPaths.length > 0) {
-      const { error: storageError } = await supabase.storage.from("vehicle-images").remove(approvedPaths);
-      if (storageError) {
-        console.error("Failed to delete approved images from storage after vehicle deletion:", storageError);
+  if (softDelErr) {
+    if (isMissingVehicleColumnError(softDelErr)) {
+      const { error: archiveErr } = await supabase
+        .from("vehicles")
+        .update({ status: "archived", updated_at: now })
+        .eq("id", vehicleId);
+      if (archiveErr) {
+        return { success: false, error: `Failed to delete vehicle: ${archiveErr.message}` };
       }
-    }
-
-    if (pendingPaths.length > 0) {
-      const { error: storageError } = await supabase.storage.from("pending-vehicle-images").remove(pendingPaths);
-      if (storageError) {
-        console.error("Failed to delete pending images from storage after vehicle deletion:", storageError);
-      }
+    } else {
+      return { success: false, error: `Failed to delete vehicle: ${softDelErr.message}` };
     }
   }
 
+  // Evict immediately from Typesense & pSEO while keeping historical lead/booking assets intact
+  await deleteVehicleDocument(vehicleId).catch(() => {});
   await supabase.from("search_index_jobs").insert({
     vehicle_id: vehicleId,
     operation: "delete",
@@ -601,19 +731,10 @@ export async function deleteVehicle(formData: FormData): Promise<VehicleActionRe
     action: "vehicle_deleted",
     resource_type: "vehicle",
     resource_id: vehicleId,
-    metadata: { organization_id: organizationId },
+    metadata: { organization_id: organizationId, soft_deleted: true },
   });
 
-  revalidateTag(`vendor-vehicles-${organizationId}`);
-  revalidateTag(`vendor-metrics-${organizationId}`);
-  revalidateTag("vehicles");
-  revalidateTag("featured");
-  revalidateTag("stats");
-  revalidatePath("/vendor/vehicles", "page");
-  revalidatePath("/vendor/vehicles", "layout");
-  revalidatePath("/vendor/dashboard");
-  revalidatePath("/");
-  revalidatePath("/search");
+  revalidateVehicleMutationCaches(organizationId, user.id);
 
   return { success: true, vehicleId };
 }
@@ -639,12 +760,28 @@ export async function getOrganizationVehicles(organizationId: string, page: numb
   const start = (page - 1) * pageSize;
   const end = start + pageSize - 1;
 
-  const { data: vehicles, error, count } = await supabase
+  let { data: vehicles, error, count } = await supabase
     .from("vehicles")
-    .select("*, branches(name, city, state), vehicle_images(id, storage_path, approved, sort_order)", { count: "exact" })
+    .select("*, branches(name, city, state, suburb), vehicle_images(id, storage_path, approved, sort_order)", { count: "exact" })
     .eq("organization_id", organizationId)
+    .neq("status", "deleted")
+    .neq("status", "archived")
+    .or("is_deleted.is.null,is_deleted.eq.false")
     .order("created_at", { ascending: false })
     .range(start, end);
+
+  if (error && isMissingVehicleColumnError(error)) {
+    const legacy = await supabase
+      .from("vehicles")
+      .select("*, branches(name, city, state), vehicle_images(id, storage_path, approved, sort_order)", { count: "exact" })
+      .eq("organization_id", organizationId)
+      .neq("status", "archived")
+      .order("created_at", { ascending: false })
+      .range(start, end);
+    vehicles = legacy.data as typeof vehicles;
+    error = legacy.error;
+    count = legacy.count;
+  }
 
   if (error) {
     throw new Error(`Failed to fetch vehicles: ${error.message}`);

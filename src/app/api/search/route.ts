@@ -1,7 +1,10 @@
 import { NextResponse, type NextRequest } from "next/server";
 export const dynamic = "force-dynamic";
 import { searchVehicles } from "@/lib/search/typesense";
-import { parseFiltersFromSearchParams } from "@/lib/search/filter-engine";
+import {
+  normalizeTransmissionValue,
+  parseFiltersFromSearchParams,
+} from "@/lib/search/filter-engine";
 import { clientIp } from "@/lib/security/rate-limit";
 import { rateLimitSlidingWindow } from "@/lib/security/rate-limit-redis";
 import { z } from "zod";
@@ -16,14 +19,25 @@ const searchParamsSchema = z
     locationMode: z.enum(["all_australia", "specific"]).optional(),
     category: z.string().trim().max(60).optional(),
     categories: z.string().max(300).optional(),
+    type: z.string().trim().max(300).optional(),
     make: z.string().max(80).optional(),
     rentalPeriod: z.enum(["any", "daily", "weekly"]).optional(),
     priceMode: z.enum(["daily", "weekly"]).optional(),
     minPrice: z.coerce.number().int().min(0).max(20000).optional(),
     maxPrice: z.coerce.number().int().min(0).max(20000).optional(),
-    seats: z.coerce.number().int().min(2).max(12).optional(),
+    seats: z
+      .union([
+        z.enum(["2-5", "6-9", "10+"]),
+        z.coerce.number().int().min(2).max(12),
+      ])
+      .optional(),
     seatOptions: z.string().max(60).optional(),
-    transmission: z.enum(["Automatic", "Manual"]).optional(),
+    seatRanges: z.string().max(60).optional(),
+    transmission: z
+      .preprocess(
+        (val) => (typeof val === "string" ? normalizeTransmissionValue(val) : val),
+        z.enum(["Automatic", "Manual"]).optional(),
+      ),
     transmissions: z.string().max(60).optional(),
     fuel: z.enum(["Petrol", "Diesel", "Hybrid", "Electric", "PHEV", "LPG"]).optional(),
     fuels: z.string().max(120).optional(),
@@ -80,6 +94,7 @@ export async function GET(request: NextRequest) {
     locationMode: searchParams.get("locationMode") ?? undefined,
     category: searchParams.get("category") ?? undefined,
     categories: searchParams.get("categories") ?? undefined,
+    type: searchParams.get("type") ?? undefined,
     make: searchParams.get("make") ?? undefined,
     rentalPeriod: searchParams.get("rentalPeriod") ?? undefined,
     priceMode: searchParams.get("priceMode") ?? undefined,
@@ -87,6 +102,7 @@ export async function GET(request: NextRequest) {
     maxPrice: searchParams.get("maxPrice") ?? undefined,
     seats: searchParams.get("seats") ?? undefined,
     seatOptions: searchParams.get("seatOptions") ?? undefined,
+    seatRanges: searchParams.get("seatRanges") ?? undefined,
     transmission: searchParams.get("transmission") ?? undefined,
     transmissions: searchParams.get("transmissions") ?? undefined,
     fuel: searchParams.get("fuel") ?? undefined,

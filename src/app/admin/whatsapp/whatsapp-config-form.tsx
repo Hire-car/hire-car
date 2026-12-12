@@ -1,8 +1,8 @@
 "use client";
 
-import { useActionState } from "react";
+import { startTransition, useActionState, useEffect, useRef } from "react";
+import { useRouter } from "next/navigation";
 import { toast } from "sonner";
-import { useEffect, useRef } from "react";
 import { saveAutoResponderConfig, type SaveConfigState } from "./actions";
 import type { AutoResponderConfig } from "@/lib/whatsapp/config";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -70,6 +70,7 @@ interface WhatsAppConfigFormProps {
 }
 
 export function WhatsAppConfigForm({ config }: WhatsAppConfigFormProps) {
+  const router = useRouter();
   const [state, formAction, pending] = useActionState(
     saveAutoResponderConfig,
     initialState,
@@ -80,9 +81,12 @@ export function WhatsAppConfigForm({ config }: WhatsAppConfigFormProps) {
   useEffect(() => {
     if (state.success && !prevSuccessRef.current) {
       toast.success("Auto-responder configuration saved successfully.");
+      startTransition(() => {
+        router.refresh();
+      });
     }
     prevSuccessRef.current = state.success;
-  }, [state.success]);
+  }, [state.success, router]);
 
   // Show toast on error
   useEffect(() => {

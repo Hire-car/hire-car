@@ -10,6 +10,7 @@ import {
   deleteVehicleDocument,
   processSearchIndexJobs,
 } from "@/lib/search/typesense";
+import { promoteVehicleImagesToPublicBucket } from "@/lib/storage/vehicle-images";
 import {
   assignBranchPlanSchema,
   createVendorAndBranchSchema,
@@ -803,6 +804,9 @@ export async function updateBranchStatusAction(
   safeRevalidateTag("admin-listings");
   safeRevalidateTag("admin-subscriptions");
   safeRevalidateTag("vehicles");
+  safeRevalidateTag("public");
+  safeRevalidateTag("featured");
+  safeRevalidateTag("vendor-context");
 
   const verbMap: Record<BranchLifecycleStatus, string> = {
     approved: "approved",
@@ -924,6 +928,9 @@ export async function softDeleteVehicleAction(
   safeRevalidateTag("admin-listings");
   safeRevalidateTag("vehicles");
   safeRevalidateTag("public");
+  safeRevalidateTag("featured");
+  safeRevalidateTag("stats");
+  safeRevalidateTag("vendor-context");
 
   return {
     success: true,
@@ -1013,11 +1020,7 @@ export async function updateVehicleStatusAction(
   }
 
   if (targetStatus === "approved") {
-    await supabase
-      .from("vehicle_images")
-      .update({ approved: true })
-      .eq("vehicle_id", validVehicleId)
-      .eq("approved", false);
+    await promoteVehicleImagesToPublicBucket(supabase, validVehicleId).catch(() => {});
   }
 
   const indexOp = targetStatus === "approved" ? "upsert" : "delete";
@@ -1052,6 +1055,9 @@ export async function updateVehicleStatusAction(
   safeRevalidateTag("admin-listings");
   safeRevalidateTag("vehicles");
   safeRevalidateTag("public");
+  safeRevalidateTag("featured");
+  safeRevalidateTag("stats");
+  safeRevalidateTag("vendor-context");
 
   const verbMap: Record<Exclude<VehicleLifecycleStatus, "deleted">, string> = {
     approved: "approved",

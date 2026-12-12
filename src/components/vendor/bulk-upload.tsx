@@ -1,6 +1,7 @@
 "use client";
 
-import { useState } from "react";
+import { startTransition, useRef, useState } from "react";
+import { useRouter } from "next/navigation";
 import { UploadCloud, FileSpreadsheet, X, CheckCircle2, AlertCircle, Download } from "lucide-react";
 import { processBulkUpload } from "@/app/vendor/vehicles/bulk-actions";
 
@@ -14,6 +15,8 @@ interface BulkUploadProps {
 }
 
 export function BulkUpload({ organizationId, branches }: BulkUploadProps) {
+  const router = useRouter();
+  const uploadInFlightRef = useRef(false);
   const [isOpen, setIsOpen] = useState(false);
   const [file, setFile] = useState<File | null>(null);
   const [branchId, setBranchId] = useState(branches[0]?.id || "");
@@ -46,8 +49,9 @@ export function BulkUpload({ organizationId, branches }: BulkUploadProps) {
 
   const handleUpload = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!file || !branchId) return;
+    if (uploadInFlightRef.current || isUploading || !file || !branchId) return;
 
+    uploadInFlightRef.current = true;
     setIsUploading(true);
     setResult(null);
 
@@ -61,6 +65,9 @@ export function BulkUpload({ organizationId, branches }: BulkUploadProps) {
       if (response.success) {
         setResult({ success: response.count });
         setFile(null);
+        startTransition(() => {
+          router.refresh();
+        });
       } else {
         setResult({ errors: response.errors || [response.error || "Upload failed"] });
       }
@@ -72,6 +79,7 @@ export function BulkUpload({ organizationId, branches }: BulkUploadProps) {
         ],
       });
     } finally {
+      uploadInFlightRef.current = false;
       setIsUploading(false);
     }
   };

@@ -6,6 +6,13 @@ import { BlogEditForm } from "./blog-edit-form";
 import type { AdminBlogArticleDetail } from "@/lib/blog/queries";
 import type { UpdateBlogArticleState } from "./actions";
 
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({
+    refresh: vi.fn(),
+    push: vi.fn(),
+  }),
+}));
+
 afterEach(() => {
   cleanup();
   vi.clearAllMocks();

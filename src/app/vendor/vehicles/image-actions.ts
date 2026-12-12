@@ -1,9 +1,11 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
+import { safeInvalidateTag } from "@/lib/cache/safe-cache";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { requireUser } from "@/lib/security/auth";
 import { ensureUserCanManageOrganization } from "@/lib/data/vendor";
+import { invalidatePseoForVehicle } from "@/lib/seo/vehicle-invalidation";
 import { syncVehicleCompletenessStatus } from "./actions";
 import { z } from "zod";
 
@@ -23,7 +25,7 @@ export type ImageActionResult =
 
 export async function uploadTempVehicleImage(
   formData: FormData,
-): Promise<{ success: true; path: string; url: string } | { success: false; error: string }> {
+): Promise<{ success: true; path: string; bucket: string; url: string } | { success: false; error: string }> {
   const user = await requireUser();
 
   const organizationId = formData.get("organizationId") as string;
@@ -99,12 +101,23 @@ export async function uploadTempVehicleImage(
     return { success: false, error: `Upload failed: ${uploadError.message}` };
   }
 
-  // Get signed URL for instant preview
+  // Return a stable public URL when stored in the public bucket; signed URL when private
+  if (resolvedBucket === "vehicle-images") {
+    const { data } = supabase.storage.from("vehicle-images").getPublicUrl(storagePath);
+    return {
+      success: true,
+      path: storagePath,
+      bucket: resolvedBucket,
+      url: data.publicUrl || "",
+    };
+  }
+
   const { data } = await supabase.storage.from(resolvedBucket).createSignedUrl(storagePath, 3600);
 
   return {
     success: true,
     path: storagePath,
+    bucket: resolvedBucket,
     url: data?.signedUrl || "",
   };
 }
@@ -202,9 +215,18 @@ export async function deleteVehicleImage(formData: FormData): Promise<ImageActio
   });
 
   await syncVehicleCompletenessStatus(image.vehicle_id, supabase);
+  await invalidatePseoForVehicle(supabase, image.vehicle_id).catch(() => {});
 
-  revalidatePath(`/vendor/vehicles`);
+  safeInvalidateTag(`vendor-vehicles-${organizationId}`);
+  safeInvalidateTag(`vendor-metrics-${organizationId}`);
+  safeInvalidateTag("admin-listings");
+  safeInvalidateTag("vehicles");
+  safeInvalidateTag("public");
+  safeInvalidateTag("featured");
+  revalidatePath("/vendor/vehicles", "page");
+  revalidatePath("/vendor/vehicles", "layout");
   revalidatePath(`/vendor/vehicles/${image.vehicle_id}`);
+  revalidatePath("/admin/listings");
 
   return { success: true, imageId, path: image.storage_path };
 }

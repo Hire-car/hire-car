@@ -11,6 +11,14 @@ import { getVehicleAutofill } from "./ai-actions";
 import { uploadTempVehicleImage, deleteTempVehicleImage, deleteVehicleImage } from "./image-actions";
 import { VEHICLE_FEATURES } from "@/lib/vehicle-badges";
 import { VEHICLE_CATEGORIES } from "@/lib/seo/categories";
+import { formatBranchDisplayLocation } from "@/lib/locations/format";
+
+function generateIdempotencyKey(): string {
+  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+    return crypto.randomUUID();
+  }
+  return `veh-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+}
 
 interface VehicleFormProps {
   organizationId: string;
@@ -18,6 +26,7 @@ interface VehicleFormProps {
     id: string;
     name: string;
     city: string;
+    suburb?: string | null;
   }>;
   isAtLimit: boolean;
   canUseAi?: boolean;
@@ -85,8 +94,10 @@ export default function VehicleForm({
 }: VehicleFormProps) {
   const router = useRouter();
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const submitInFlightRef = useRef(false);
 
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [idempotencyKey, setIdempotencyKey] = useState<string>(() => generateIdempotencyKey());
   const [message, setMessage] = useState<{ type: "success" | "error"; text: string } | null>(null);
   const [pendingUploads, setPendingUploads] = useState<PendingImage[]>([]);
   const [editImages, setEditImages] = useState(initialEditImages);
@@ -228,24 +239,34 @@ export default function VehicleForm({
     }
   };
 
-  async function handleSubmit(formData: FormData) {
+  async function handleFormSubmit(e: React.FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    if (submitInFlightRef.current || isSubmitting) {
+      return;
+    }
     if (isUploading) {
       toast.error("Please wait for images to finish uploading before saving.");
       return;
     }
 
+    submitInFlightRef.current = true;
     setIsSubmitting(true);
     setMessage(null);
 
-    formData.append("organizationId", organizationId);
+    const formEl = e.currentTarget;
+    const formData = new FormData(formEl);
+    formData.set("organizationId", organizationId);
+    if (!editVehicle && idempotencyKey) {
+      formData.set("idempotencyKey", idempotencyKey);
+    }
 
     // Append successfully uploaded temp images
     const tempPaths = pendingUploads
       .filter(p => p.serverPath && !p.error)
       .map(p => p.serverPath);
-    
+
     if (tempPaths.length > 0) {
-      formData.append("tempImagePaths", JSON.stringify(tempPaths));
+      formData.set("tempImagePaths", JSON.stringify(tempPaths));
     }
 
     try {
@@ -255,20 +276,20 @@ export default function VehicleForm({
 
       if (!result.success) {
         setMessage({ type: "error", text: result.error });
-        setIsSubmitting(false);
-        // Scroll to top to see error
-        window.scrollTo({ top: 0, behavior: 'smooth' });
+        if (typeof window !== "undefined") {
+          window.scrollTo({ top: 0, behavior: "smooth" });
+        }
         return;
       }
 
       toast.success(editVehicle ? "Vehicle updated successfully!" : "Vehicle created successfully!");
-      
+
       if (!editVehicle) {
         setPendingUploads([]);
         setNotes("");
         setFormState({ title: "", seats: 5, fuel: "Petrol", transmission: "Automatic", category: "Sedan" });
-        const formEl = document.getElementById("vehicle-form") as HTMLFormElement;
-        if (formEl) formEl.reset();
+        setIdempotencyKey(generateIdempotencyKey());
+        formEl.reset();
         startTransition(() => {
           router.refresh();
         });
@@ -281,15 +302,19 @@ export default function VehicleForm({
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       setMessage({ type: "error", text: `Error: ${msg}` });
-      window.scrollTo({ top: 0, behavior: 'smooth' });
+      if (typeof window !== "undefined") {
+        window.scrollTo({ top: 0, behavior: "smooth" });
+      }
     } finally {
+      submitInFlightRef.current = false;
       setIsSubmitting(false);
     }
   }
 
   return (
-    <form id="vehicle-form" action={handleSubmit} className="relative pb-24">
+    <form id="vehicle-form" onSubmit={handleFormSubmit} className="relative pb-24">
       {editVehicle && <input type="hidden" name="vehicleId" value={editVehicle.id} />}
+      {!editVehicle && <input type="hidden" name="idempotencyKey" value={idempotencyKey} />}
       
       <div className="mb-6 flex items-center justify-between">
         <div>
@@ -349,7 +374,9 @@ export default function VehicleForm({
               <select name="branchId" defaultValue={editVehicle?.branch_id || ""} required className="rounded-lg border-slate-200 bg-white px-3 py-2.5 font-normal text-slate-900 focus:border-brand-500 focus:ring-brand-500 shadow-sm transition-all">
                 <option value="">Select a branch</option>
                 {branches.map((b) => (
-                  <option key={b.id} value={b.id}>{b.name} ({b.city})</option>
+                  <option key={b.id} value={b.id}>
+                    {formatBranchDisplayLocation(b) || b.name}
+                  </option>
                 ))}
               </select>
             </label>

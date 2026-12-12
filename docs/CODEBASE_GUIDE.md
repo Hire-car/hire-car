@@ -90,3 +90,41 @@ Every vehicle photograph across the entire platform must ALWAYS be displayed com
   - Deduplicated per-request `admin_roles` lookups in `src/lib/security/auth.ts`.
   - Parallelized and slimmed `/admin/vendors`, added `safeUnstableCache` (`60s` + tag invalidations) across admin lists, and deferred client table search filtering.
   - Parallelized `/vendors/[slug]` storefront queries and added `supabase/migrations/20261211170000_performance_indexes.sql`.
+
+## Reliability, Location, Public Images & Next.js 16 Cache Invalidation
+
+1. **Create-Vehicle Idempotency & Soft-Delete Preservation (`src/app/vendor/vehicles/vehicle-form.tsx`, `src/app/vendor/vehicles/actions.ts`)**:
+   - `VehicleForm` uses a single `onSubmit` handler guarded synchronously by `submitInFlightRef` alongside `isSubmitting`, sends a per-attempt `idempotencyKey`, and rotates the key only after reset on create success.
+   - `createVehicle` deduplicates concurrent requests via an in-process lock map (`inFlightVehicleCreates`), checks `audit_logs.metadata.idempotency_key`, and guards against duplicate inserts matching `(organization_id, branch_id, title, make, model, year, price_per_day_aud)` created within 60 seconds.
+   - `deleteVehicle` soft-deletes (`status = 'deleted'`, `is_deleted = true`, `deleted_at = now()`) with `archived` legacy fallback so historical leads/bookings foreign keys are never destroyed, while immediately evicting from Typesense and pSEO caches.
+2. **Branch Location Source of Truth (`src/lib/locations/format.ts`, `src/app/(public)/cars/[slug]/page.tsx`, `src/app/vendor/vehicles/page.tsx`)**:
+   - Both Vendor Fleet and Public `/cars/[slug]` detail/metadata/JSON-LD use `formatBranchDisplayLocation` and `formatBranchCityState` (`branch.suburb` priority over `branch.name`, paired with `branch.city`, e.g. `Liverpool (Sydney)` and `Liverpool (Sydney), NSW`).
+   - Public breadcrumbs use `getBranchBreadcrumbLocality` so suburb-level branches link to `/locations/{city}/suburbs/{suburb}` before the category link (`Home > Locations > Liverpool > People Mover > ...`).
+   - `checkVerifiedVendorCoverage` (`src/lib/seo/suburbs.ts`) checks `branches.suburb` and `branches.service_suburbs` (with legacy fallback) so dynamic suburb pages verify local branch presence reliably.
+3. **Public (Anon) Vehicle Images & Bucket Promotion (`src/lib/image-loader.ts`, `src/lib/storage/vehicle-images.ts`, `supabase/migrations/20261212100000_vehicle_images_public_rls.sql`)**:
+   - `customImageLoader` serves direct `/storage/v1/object/public/` Supabase Storage URLs by default so Supabase Free-tier projects never hit HTTP 403 on `/storage/v1/render/image/public/` (set `NEXT_PUBLIC_SUPABASE_IMAGE_TRANSFORMATIONS=true` on Pro+ plans to re-enable resize transforms with `resize=contain`).
+   - `promoteVehicleImagesToPublicBucket` moves objects from `pending-vehicle-images` to `vehicle-images` whenever listings/vendors are approved, matching `vehicle_images.approved = true`.
+   - `20261212100000_vehicle_images_public_rls.sql` guarantees `vehicle-images` is public-read (`storage.objects`) and restricts anonymous `SELECT` on `public.vehicle_images` to `approved = true` images of non-deleted, triple-gated approved vehicles/branches/organizations.
+4. **Next.js 16 Cache-Invalidation Rule (`src/lib/cache/safe-cache.ts`)**:
+   - Single-argument `revalidateTag(tag)` is forbidden across `src/`. Every server action and invalidation helper must call `safeInvalidateTag(tag)` / `safeRevalidateTag(tag)`, which triggers `updateTag(tag)` (for immediate Server Action read-your-own-writes expiration) plus two-argument `revalidateTag(tag, "max")`.
+   - Every client mutation caller must invoke `router.refresh()` inside `startTransition` upon success so updated server state renders immediately without a manual hard-refresh.
+
+### Location-Page Filter Architecture
+1. **Shared Search Reuse (Zero Parallel Engines)**:
+   - `/locations/[city]` (`src/app/(public)/locations/[city]/page.tsx`) and `/locations/[city]/suburbs/[suburb]` (`src/app/(public)/locations/[city]/suburbs/[suburb]/page.tsx`) mount `LocationFilterResults` (`src/components/locations/location-filter-results.tsx`), which reuses `PriceRangeControl` (`src/components/search/price-range-control.tsx` — commit-on-drag-end + debounce slider shared with `FilterSidebar`), `FilterChips`, `Sheet`, and `/api/search`.
+2. **Exact 4-Filter Scope & Location-Scoping Guarantee**:
+   - Exposes only **Daily Price Range**, dynamic **Vehicle Type** (populated from location `facetCounts.category`, no hardcoding), **Seats** (`2-5`, `6-9`, `10+`), and **Transmission** (`Auto` / `Manual`).
+   - `buildLocationSearchApiParams` (`src/lib/locations/location-filters.ts`) always locks `city` (and optional suburb `q`) with `perPage=24` against `/api/search` so all approved vehicles in that location are evaluated (`"Showing X of Y vehicles"` reflects the true filtered pool `Y`, not the initial 24 cards) and out-of-location cars never appear.
+3. **URL, Canonical, Noindex & ISR SEO Rule**:
+   - Location routes do not read `searchParams` on the server so unfiltered `/locations/[city]` and `/locations/[city]/suburbs/[suburb]` remain statically built under ISR (`revalidate = 3600`), indexable, and keep canonical totals (`total` listings, `Market Insights`, JSON-LD) untouched.
+   - Active filter selections round-trip cleanly via query params on the same path (`?minPrice=...&maxPrice=...&type=...&seats=...&transmission=...`), keep `<link rel="canonical">` anchored to the base location URL, and enforce `<meta name="robots" content="noindex, follow" />` via `syncDocumentLocationRobotsMeta`.
+
+### Bugfix Changelog
+- **2026-12-12 (Location-Page Inline Filters & SEO/ISR Guardrails)**:
+  - Extracted `PriceRangeControl` from `FilterSidebar` and extended `filter-engine.ts` (`seatRanges`: `2-5`, `6-9`, `10+`, `type` alias, `"auto"`/`"manual"` normalization) + `/api/search` Zod validation.
+  - Added location-scoped 4-filter bar + mobile `Sheet` drawer (`LocationFilterResults`) and clickable hero category links to `/locations/[city]` and `/locations/[city]/suburbs/[suburb]`, preserving ISR + canonical/noindex SEO rules and triple-gated public search.
+- **2026-12-12 (Duplicate Vehicle Guard, Branch Suburb Parity, Anon Public Images & Next 16 Cache Sweep)**:
+  - Added synchronous + server-side idempotency to `createVehicle` and converted `deleteVehicle` to soft delete (`vehicle-form.tsx`, `vendor/vehicles/actions.ts`).
+  - Unified branch display formatting (`Liverpool (Sydney)`) and suburb breadcrumbs across Vendor Fleet, `/cars/[slug]`, and `checkVerifiedVendorCoverage` (`src/lib/locations/format.ts`, `src/lib/data/public.ts`, `src/lib/seo/suburbs.ts`).
+  - Fixed Free-tier Supabase `/storage/v1/render/image/` 403 breaks in `src/lib/image-loader.ts`, added cross-bucket image promotion (`src/lib/storage/vehicle-images.ts`), and added `supabase/migrations/20261212100000_vehicle_images_public_rls.sql`.
+  - Replaced all remaining single-arg `revalidateTag` wrappers with Next 16 `safeInvalidateTag` (`updateTag` + `revalidateTag(tag, "max")`) and added `router.refresh()` across missing vendor/admin client callers.

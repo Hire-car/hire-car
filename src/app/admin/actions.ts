@@ -12,6 +12,10 @@ import { sendBranchTransferInitiatedEmail, sendBranchTransferReceivedEmail } fro
 import { uniqueSlug } from "@/lib/slug";
 import { transferBranchSchema } from "@/lib/validation/schemas";
 import { processSearchIndexJobs } from "@/lib/search/typesense";
+import {
+  promoteOrganizationImagesToPublicBucket,
+  promoteVehicleImagesToPublicBucket,
+} from "@/lib/storage/vehicle-images";
 
 const ModerateVendorSchema = z.object({
   action: z.enum(["approve", "reject", "suspend", "restore"]),
@@ -58,13 +62,15 @@ export async function moderateVendor(rawAction: string, rawVendorId: string, raw
     return { error: `Failed to ${action} vendor: ${error.message}` };
   }
 
-  // Approve all branches if approving vendor
+  // Approve all pending branches & promote pending vehicle images if approving vendor
   if (action === "approve" || action === "restore") {
     await supabase
       .from("branches")
       .update({ status: "approved", updated_at: new Date().toISOString() })
       .eq("organization_id", vendorId)
       .eq("status", "pending");
+
+    await promoteOrganizationImagesToPublicBucket(supabase, vendorId).catch(() => {});
   }
 
   // Add moderation note
@@ -86,10 +92,16 @@ export async function moderateVendor(rawAction: string, rawVendorId: string, raw
 
   revalidatePath("/admin/vendors");
   revalidatePath("/admin");
+  revalidatePath("/search");
+  revalidatePath("/");
   safeRevalidateTag("admin-vendors");
   safeRevalidateTag("vendors");
   safeRevalidateTag("admin-branches");
   safeRevalidateTag("admin-subscriptions");
+  safeRevalidateTag("vehicles");
+  safeRevalidateTag("public");
+  safeRevalidateTag("featured");
+  safeRevalidateTag("vendor-context");
 }
 
 const ModerateBranchSchema = z.object({
@@ -148,10 +160,16 @@ export async function moderateBranch(rawAction: string, rawBranchId: string, raw
 
   revalidatePath("/admin/branches");
   revalidatePath("/admin");
+  revalidatePath("/search");
+  revalidatePath("/");
   safeRevalidateTag("admin-branches");
   safeRevalidateTag("branches");
   safeRevalidateTag("admin-vendors");
   safeRevalidateTag("admin-subscriptions");
+  safeRevalidateTag("vehicles");
+  safeRevalidateTag("public");
+  safeRevalidateTag("featured");
+  safeRevalidateTag("vendor-context");
 }
 
 
@@ -223,13 +241,9 @@ export async function moderateListing(
     }).then(async () => { await processSearchIndexJobs(); });
   }
 
-  // Approve pending images
+  // Promote pending images to public storage bucket & mark approved
   if (action === "approve" || action === "restore") {
-    await supabase
-      .from("vehicle_images")
-      .update({ approved: true })
-      .eq("vehicle_id", listingId)
-      .eq("approved", false);
+    await promoteVehicleImagesToPublicBucket(supabase, listingId).catch(() => {});
   }
 
   // Add moderation note
@@ -251,8 +265,13 @@ export async function moderateListing(
 
   revalidatePath("/admin/listings");
   revalidatePath("/admin");
+  revalidatePath("/search");
+  revalidatePath("/");
   safeRevalidateTag("admin-listings");
   safeRevalidateTag("vehicles");
+  safeRevalidateTag("public");
+  safeRevalidateTag("featured");
+  safeRevalidateTag("stats");
 }
 
 const ModerateReviewSchema = z.object({
@@ -566,10 +585,15 @@ export async function transferBranchAction(formData: FormData) {
 
     revalidatePath("/admin/branches");
     revalidatePath("/admin/vendors");
+    revalidatePath("/search");
     safeRevalidateTag("admin-branches");
     safeRevalidateTag("branches");
     safeRevalidateTag("admin-vendors");
     safeRevalidateTag("admin-subscriptions");
+    safeRevalidateTag("vehicles");
+    safeRevalidateTag("public");
+    safeRevalidateTag("featured");
+    safeRevalidateTag("vendor-context");
     
     return { success: true };
   } catch (err: any) {

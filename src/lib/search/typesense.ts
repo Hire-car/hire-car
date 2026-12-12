@@ -141,6 +141,7 @@ function requiresAuthoritativeDbFiltering(filters: AdvancedSearchFilters): boole
     n.rentalPeriod !== "any" ||
     n.priceMode === "weekly" ||
     n.seatOptions.length > 0 ||
+    n.seatRanges.length > 0 ||
     n.transmissions.length > 1 ||
     n.fuels.length > 1 ||
     n.features.length > 0 ||

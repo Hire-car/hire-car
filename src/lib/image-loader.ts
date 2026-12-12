@@ -22,21 +22,27 @@ export default function customImageLoader({
     return src;
   }
 
-  // If it's a Supabase storage URL, rewrite to the render (transformation) endpoint
+  // Rewrite Supabase public Storage URLs to the image transformation endpoint
+  // ONLY when explicitly enabled (Supabase Pro+ plans). On Free-tier projects,
+  // `/storage/v1/render/image/public/` is disabled and returns HTTP 403/400, so
+  // serve `/storage/v1/object/public/` directly and rely on `object-contain` CSS.
   if (src.includes("/storage/v1/object/public/")) {
-    try {
-      const url = new URL(src);
-      url.pathname = url.pathname.replace(
-        "/storage/v1/object/public/",
-        "/storage/v1/render/image/public/"
-      );
-      url.searchParams.set("width", width.toString());
-      url.searchParams.set("resize", "contain");
-      if (quality) url.searchParams.set("quality", quality.toString());
-      return url.href;
-    } catch {
-      return src;
+    if (process.env.NEXT_PUBLIC_SUPABASE_IMAGE_TRANSFORMATIONS === "true") {
+      try {
+        const url = new URL(src);
+        url.pathname = url.pathname.replace(
+          "/storage/v1/object/public/",
+          "/storage/v1/render/image/public/"
+        );
+        url.searchParams.set("width", width.toString());
+        url.searchParams.set("resize", "contain");
+        if (quality) url.searchParams.set("quality", quality.toString());
+        return url.href;
+      } catch {
+        return src;
+      }
     }
+    return src;
   }
 
   // Optimize Unsplash images natively via Imgix

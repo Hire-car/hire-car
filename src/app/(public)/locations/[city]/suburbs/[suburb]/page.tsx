@@ -1,11 +1,12 @@
+import { Suspense } from "react";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import type { Metadata } from "next";
 import { SiteHeader } from "@/components/server-site-header";
 import { SiteFooter } from "@/components/site-footer";
-import { VehicleCard } from "@/components/vehicle-card";
-import { EmptyState } from "@/components/empty-state";
+import { LocationFilterResults } from "@/components/locations/location-filter-results";
 import { SeoCrossLinkingMatrix } from "@/components/pseo/seo-cross-linking-matrix";
+import { formatRobotsContent } from "@/lib/locations/location-filters";
 import { searchVehicles } from "@/lib/search/typesense";
 import {
   getCityMeta,
@@ -130,13 +131,20 @@ export default async function SuburbCarHirePage({
   const localSearch = await searchVehicles(
     displaySuburb,
     { city: displayCity },
-    { page: 1, perPage: 24 },
+    { page: 1, perPage: 24, includeFacets: true },
   );
 
   const hasDirectLocalInventory = localSearch.total > 0;
-  const { vehicles, total } = hasDirectLocalInventory
-    ? localSearch
-    : await searchVehicles("", { city: displayCity }, { page: 1, perPage: 24 });
+  const metroSearch = hasDirectLocalInventory
+    ? null
+    : await searchVehicles("", { city: displayCity }, { page: 1, perPage: 24, includeFacets: true });
+  const activeSearch = hasDirectLocalInventory ? localSearch : metroSearch!;
+  const { vehicles, total, facetCounts } = activeSearch;
+  const suburbRobots = evaluateSuburbIndexing({
+    localInventoryCount: localSearch.total,
+    hasVerifiedCoverage: coverage.hasVerifiedCoverage,
+    metroInventoryCount: metroSearch ? metroSearch.total : localSearch.total,
+  });
 
   const inventoryDescription = getSuburbInventoryDescription({
     hasDirectLocalInventory,
@@ -244,38 +252,35 @@ export default async function SuburbCarHirePage({
         </section>
 
         {/* VEHICLE LISTINGS SECTION */}
-        <section className="mx-auto max-w-7xl px-4 py-10 sm:px-6 lg:px-8">
-          <div className="flex items-center justify-between mb-6">
-            <div>
+        <Suspense
+          fallback={
+            <section className="mx-auto max-w-7xl px-4 py-10 sm:px-6 lg:px-8">
               <h2 className="text-xl font-bold text-slate-900">
                 Available Vehicles near {displaySuburb}
               </h2>
-              <p className="text-sm text-slate-500 mt-0.5">
-                {inventoryDescription}
-              </p>
-            </div>
-            {total > 0 && (
-              <span className="text-xs font-semibold text-slate-600 bg-white border border-slate-200 px-3 py-1.5 rounded-lg shadow-xs">
-                {total} {total === 1 ? "vehicle" : "vehicles"}
-              </span>
-            )}
-          </div>
-
-          {vehicles.length > 0 ? (
-            <div className="grid grid-cols-1 gap-6 sm:grid-cols-2 lg:grid-cols-3">
-              {vehicles.map((v) => (
-                <VehicleCard key={v.id} vehicle={v} />
-              ))}
-            </div>
-          ) : (
-            <EmptyState
-              title={`No vehicles currently found near ${displaySuburb}`}
-              description={`We couldn't find vehicles available in ${displaySuburb} right now. Browse our wider fleet across ${displayCity}.`}
-              actionLabel={`View all cars in ${displayCity}`}
-              actionHref={`/locations/${city}`}
-            />
-          )}
-        </section>
+            </section>
+          }
+        >
+          <LocationFilterResults
+            basePath={`/locations/${city}/suburbs/${suburb}`}
+            locationLabel={displaySuburb}
+            searchCity={displayCity}
+            suburbQuery={hasDirectLocalInventory ? displaySuburb : undefined}
+            heading={`Available Vehicles near ${displaySuburb}`}
+            subheading={inventoryDescription}
+            initialVehicles={vehicles}
+            initialTotal={total}
+            initialFacetCounts={facetCounts}
+            baseRobotsContent={formatRobotsContent(suburbRobots)}
+            priorityCount={0}
+            showViewAllOver24={false}
+            showRefineInSearchLink={false}
+            unfilteredEmptyTitle={`No vehicles currently found near ${displaySuburb}`}
+            unfilteredEmptyDescription={`We couldn't find vehicles available in ${displaySuburb} right now. Browse our wider fleet across ${displayCity}.`}
+            unfilteredEmptyHref={`/locations/${city}`}
+            unfilteredEmptyLabel={`View all cars in ${displayCity}`}
+          />
+        </Suspense>
 
         {/* LOCAL DRIVING CONTEXT & TRUST SECTION */}
         <section className="bg-white border-t border-slate-200 py-12 px-4 sm:px-6 lg:px-8">

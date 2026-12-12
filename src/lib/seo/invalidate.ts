@@ -1,14 +1,7 @@
-import { revalidatePath, revalidateTag as nextRevalidateTag } from "next/cache";
+import { revalidatePath } from "next/cache";
+import { safeInvalidateTag } from "@/lib/cache/safe-cache";
 import { categoryToSlug } from "./categories";
 import { cityToSlug } from "./slugs";
-
-const revalidateTag = (tag: string) => {
-  try {
-    (nextRevalidateTag as unknown as (t: string) => void)(tag);
-  } catch {
-    // revalidateTag only functions within a Next.js request context; catch safely in standalone scripts
-  }
-};
 
 export type PseoInvalidationInput = {
   city?: string | null;
@@ -21,6 +14,7 @@ export async function invalidatePseo(input: PseoInvalidationInput = {}) {
   // Purge path caches
   revalidatePath("/locations");
   revalidatePath("/");
+  revalidatePath("/search");
 
   if (input.city) {
     const citySlug = cityToSlug(input.city);
@@ -44,10 +38,11 @@ export async function invalidatePseo(input: PseoInvalidationInput = {}) {
 
   revalidatePath("/sitemap.xml");
 
-  // Purge data cache tags (unstable_cache)
-  revalidateTag("vehicles");
-  revalidateTag("featured");
-  revalidateTag("stats");
+  // Purge data cache tags (Next 16 updateTag + 2-arg revalidateTag(..., "max"))
+  safeInvalidateTag("vehicles");
+  safeInvalidateTag("public");
+  safeInvalidateTag("featured");
+  safeInvalidateTag("stats");
 }
 
 export async function invalidateBlog(slug?: string) {
@@ -58,7 +53,7 @@ export async function invalidateBlog(slug?: string) {
   revalidatePath("/sitemap.xml");
 
   // Purge data cache tag for blog
-  revalidateTag("blog");
+  safeInvalidateTag("blog");
 }
 
 /** Resolve branch city from branch id for invalidation hooks. */

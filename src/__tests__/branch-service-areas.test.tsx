@@ -7,6 +7,13 @@ import { branchSchema } from "@/lib/validation/schemas";
 import { BranchForm } from "@/app/vendor/branches/branch-form";
 import { BranchLocationMap } from "@/app/vendor/branches/branch-map";
 
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({
+    refresh: vi.fn(),
+    push: vi.fn(),
+  }),
+}));
+
 // Mock branch server actions so we can test form UI & interactions cleanly
 vi.mock("@/app/vendor/branches/actions", () => ({
   createBranch: vi.fn(async () => ({ error: null, success: true })),

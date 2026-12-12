@@ -1,8 +1,8 @@
 /* eslint-disable @typescript-eslint/no-explicit-any, @typescript-eslint/no-unused-vars */
 "use server";
 
-import { revalidatePath, revalidateTag as nextRevalidateTag } from "next/cache";
-const revalidateTag = (tag: string) => (nextRevalidateTag as any)(tag);
+import { revalidatePath } from "next/cache";
+import { safeInvalidateTag } from "@/lib/cache/safe-cache";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { getVendorContext, ensureUserCanManageOrganization } from "@/lib/data/vendor";
 import { getBranchLimit, getOrganizationPlanCode } from "@/lib/plan-features";
@@ -184,9 +184,15 @@ export async function createBranch(prevState: any, formData: FormData) {
       },
     });
 
-    revalidateTag(`vendor-context-${user.id}`);
-    revalidateTag(`vendor-metrics-${payload.organizationId}`);
+    safeInvalidateTag(`vendor-context-${user.id}`);
+    safeInvalidateTag("vendor-context");
+    safeInvalidateTag(`vendor-metrics-${payload.organizationId}`);
+    safeInvalidateTag("branches");
+    safeInvalidateTag("admin-branches");
+    safeInvalidateTag("admin-vendors");
     revalidatePath("/vendor/branches");
+    revalidatePath("/vendor/vehicles");
+    revalidatePath("/admin/branches");
     revalidatePath("/search");
     await invalidatePseo({ city: payload.city });
     
@@ -294,9 +300,17 @@ export async function updateBranch(prevState: any, formData: FormData) {
       },
     });
 
-    revalidateTag(`vendor-context-${user.id}`);
-    revalidateTag(`vendor-metrics-${organizationId}`);
+    safeInvalidateTag(`vendor-context-${user.id}`);
+    safeInvalidateTag("vendor-context");
+    safeInvalidateTag(`vendor-metrics-${organizationId}`);
+    safeInvalidateTag(`vendor-vehicles-${organizationId}`);
+    safeInvalidateTag("branches");
+    safeInvalidateTag("admin-branches");
+    safeInvalidateTag("vehicles");
+    safeInvalidateTag("public");
     revalidatePath("/vendor/branches");
+    revalidatePath("/vendor/vehicles");
+    revalidatePath("/admin/branches");
     revalidatePath("/search");
     await invalidatePseo({ city: payload.city });
     
@@ -334,9 +348,14 @@ export async function deleteBranch(branchId: string, organizationId: string) {
       metadata: { branch_id: branchId },
     });
 
-    revalidateTag(`vendor-context-${user.id}`);
-    revalidateTag(`vendor-metrics-${organizationId}`);
+    safeInvalidateTag(`vendor-context-${user.id}`);
+    safeInvalidateTag("vendor-context");
+    safeInvalidateTag(`vendor-metrics-${organizationId}`);
+    safeInvalidateTag("branches");
+    safeInvalidateTag("admin-branches");
     revalidatePath("/vendor/branches");
+    revalidatePath("/vendor/vehicles");
+    revalidatePath("/admin/branches");
     return { success: true };
   } catch (err) {
     throw new Error(err instanceof Error ? err.message : "Failed to delete branch.");
@@ -521,10 +540,16 @@ export async function transferBranch(formData: FormData) {
       }),
     ]);
 
-    revalidateTag(`vendor-context-${user.id}`);
-    revalidateTag(`vendor-metrics-${organizationId}`);
-    revalidateTag(`vendor-metrics-${newOrganization.id}`);
+    safeInvalidateTag(`vendor-context-${user.id}`);
+    safeInvalidateTag("vendor-context");
+    safeInvalidateTag(`vendor-metrics-${organizationId}`);
+    safeInvalidateTag(`vendor-metrics-${newOrganization.id}`);
+    safeInvalidateTag("branches");
+    safeInvalidateTag("admin-branches");
+    safeInvalidateTag("admin-vendors");
     revalidatePath("/vendor/branches");
+    revalidatePath("/vendor/vehicles");
+    revalidatePath("/admin/branches");
     
     if (branchCheck.city) {
       await invalidatePseo({ city: branchCheck.city });
