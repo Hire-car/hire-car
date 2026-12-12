@@ -14,6 +14,7 @@ import { invalidatePseoForVehicle } from "@/lib/seo/vehicle-invalidation";
 import { evaluateVehicleListing } from "@/lib/ai/vehicle-moderation";
 import { deleteVehicleDocument, processSearchIndexJobs } from "@/lib/search/typesense";
 import { promoteVehicleImagesToPublicBucket } from "@/lib/storage/vehicle-images";
+import { applyActiveVehicleFilter } from "@/lib/vehicles/active-statuses";
 
 const inFlightVehicleCreates = new Map<string, Promise<VehicleActionResult>>();
 
@@ -24,11 +25,13 @@ function isMissingVehicleColumnError(
   return (
     error.code === "42703" ||
     error.code === "PGRST204" ||
+    error.code === "PGRST200" ||
     error.code === "22P02" ||
     Boolean(
       error.message?.includes("suburb") ||
         error.message?.includes("is_deleted") ||
         error.message?.includes("deleted_at") ||
+        error.message?.includes("vehicle_images") ||
         error.message?.includes("invalid input value for enum"),
     )
   );
@@ -760,34 +763,63 @@ export async function getOrganizationVehicles(organizationId: string, page: numb
   const start = (page - 1) * pageSize;
   const end = start + pageSize - 1;
 
-  let { data: vehicles, error, count } = await supabase
-    .from("vehicles")
-    .select("*, branches(name, city, state, suburb), vehicle_images(id, storage_path, approved, sort_order)", { count: "exact" })
-    .eq("organization_id", organizationId)
-    .neq("status", "deleted")
-    .neq("status", "archived")
-    .or("is_deleted.is.null,is_deleted.eq.false")
+  let { data: vehicles, error, count } = await applyActiveVehicleFilter(
+    supabase
+      .from("vehicles")
+      .select(
+        "*, branches(name, city, state, suburb), vehicle_images(id, storage_path, approved, sort_order)",
+        { count: "exact" },
+      )
+      .eq("organization_id", organizationId),
+    { includeIsDeletedCheck: true },
+  )
     .order("created_at", { ascending: false })
     .range(start, end);
 
   if (error && isMissingVehicleColumnError(error)) {
-    const legacy = await supabase
-      .from("vehicles")
-      .select("*, branches(name, city, state), vehicle_images(id, storage_path, approved, sort_order)", { count: "exact" })
-      .eq("organization_id", organizationId)
-      .neq("status", "archived")
+    const legacy = await applyActiveVehicleFilter(
+      supabase
+        .from("vehicles")
+        .select(
+          "*, branches(name, city, state), vehicle_images(id, storage_path, approved, sort_order)",
+          { count: "exact" },
+        )
+        .eq("organization_id", organizationId),
+      { includeIsDeletedCheck: false },
+    )
       .order("created_at", { ascending: false })
       .range(start, end);
     vehicles = legacy.data as typeof vehicles;
     error = legacy.error;
     count = legacy.count;
+
+    if (error && isMissingVehicleColumnError(error)) {
+      const bare = await applyActiveVehicleFilter(
+        supabase
+          .from("vehicles")
+          .select("*", { count: "exact" })
+          .eq("organization_id", organizationId),
+        { includeIsDeletedCheck: false },
+      )
+        .order("created_at", { ascending: false })
+        .range(start, end);
+      vehicles = bare.data as typeof vehicles;
+      error = bare.error;
+      count = bare.count;
+    }
   }
 
   if (error) {
-    throw new Error(`Failed to fetch vehicles: ${error.message}`);
+    throw new Error(`Failed to fetch vehicles: ${error.message || error.code || "database query failed"}`);
   }
 
-  return { vehicles: vehicles ?? [], totalCount: count ?? 0, page, pageSize };
+  const normalizedVehicles = (vehicles ?? []).map((v) => ({
+    ...v,
+    branches: v.branches ?? null,
+    vehicle_images: Array.isArray(v.vehicle_images) ? v.vehicle_images : [],
+  }));
+
+  return { vehicles: normalizedVehicles, totalCount: count ?? 0, page, pageSize };
 }
 
 export async function getVehicleImageCounts(vehicleIds: string[]): Promise<Record<string, number>> {
