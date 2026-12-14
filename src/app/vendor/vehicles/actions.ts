@@ -5,9 +5,9 @@ import { safeInvalidateTag } from "@/lib/cache/safe-cache";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { requireUser } from "@/lib/security/auth";
 import {
-  ensureUserCanManageOrganization,
   getVehicleLimitInfo,
 } from "@/lib/data/vendor";
+import { authorizeVehicleOrganizationAccess } from "@/lib/admin/vendor-fleet";
 import { vehicleSchema } from "@/lib/validation/schemas";
 import { uniqueSlug } from "@/lib/slug";
 import { invalidatePseoForVehicle } from "@/lib/seo/vehicle-invalidation";
@@ -45,6 +45,8 @@ function revalidateVehicleMutationCaches(organizationId: string, userId?: string
   }
   safeInvalidateTag("vendor-context");
   safeInvalidateTag("admin-listings");
+  safeInvalidateTag("admin-vendors");
+  safeInvalidateTag("admin-branches");
   safeInvalidateTag("vehicles");
   safeInvalidateTag("public");
   safeInvalidateTag("featured");
@@ -53,6 +55,8 @@ function revalidateVehicleMutationCaches(organizationId: string, userId?: string
   revalidatePath("/vendor/vehicles", "layout");
   revalidatePath("/vendor/dashboard");
   revalidatePath("/admin/listings");
+  revalidatePath("/admin/vendors", "layout");
+  revalidatePath("/admin/branches", "layout");
   revalidatePath("/search");
   revalidatePath("/");
 }
@@ -183,7 +187,7 @@ export async function createVehicle(formData: FormData): Promise<VehicleActionRe
       return { success: false, error: "Organization and branch are required" };
     }
 
-    await ensureUserCanManageOrganization(user.id, organizationId);
+    const access = await authorizeVehicleOrganizationAccess(user, organizationId);
 
     const parseResult = vehicleSchema.safeParse({
       branchId,
@@ -238,6 +242,18 @@ export async function createVehicle(formData: FormData): Promise<VehicleActionRe
     const executeCreate = async (): Promise<VehicleActionResult> => {
       const supabase = createAdminClient();
 
+      const { data: orgData } = await supabase
+        .from("organizations")
+        .select("status, branches!inner(id, status)")
+        .eq("id", organizationId)
+        .eq("branches.id", branchId)
+        .single();
+
+      const matchedBranches = (orgData?.branches as unknown as Array<{ id: string; status?: string }> | null) ?? [];
+      if (!orgData || matchedBranches.some((b) => b.status === "deleted")) {
+        return { success: false, error: "Invalid branch or organization" };
+      }
+
       const duplicateId = await findExistingCreatedVehicle(supabase, {
         organizationId,
         branchId,
@@ -265,17 +281,6 @@ export async function createVehicle(formData: FormData): Promise<VehicleActionRe
           success: false,
           error: `Vehicle limit reached. Your ${limitInfo.planCode} plan allows ${limitInfo.limit} vehicles. Please upgrade to add more.`,
         };
-      }
-
-      const { data: orgData } = await supabase
-        .from("organizations")
-        .select("status, branches!inner(id)")
-        .eq("id", organizationId)
-        .eq("branches.id", branchId)
-        .single();
-
-      if (!orgData) {
-        return { success: false, error: "Invalid branch or organization" };
       }
 
       let vehicleStatus = "pending";
@@ -370,6 +375,8 @@ export async function createVehicle(formData: FormData): Promise<VehicleActionRe
         metadata: {
           organization_id: organizationId,
           branch_id: branchId,
+          actor_role: access.actorRole,
+          managed_on_behalf_of_vendor: access.actorRole === "super_admin",
           ...(rawIdempotencyKey ? { idempotency_key: rawIdempotencyKey } : {}),
         },
       }).then(({ error: e }) => { if (e) console.warn("audit_logs insert failed:", e.message); });
@@ -430,8 +437,8 @@ export async function updateVehicle(formData: FormData): Promise<VehicleActionRe
     return { success: false, error: "Vehicle ID and organization are required" };
   }
 
-  // Verify user has permission
-  await ensureUserCanManageOrganization(user.id, organizationId);
+  // Verify user has permission (org manager/owner OR platform Super Admin)
+  const access = await authorizeVehicleOrganizationAccess(user, organizationId);
 
   // Validate input
   const parseResult = vehicleSchema.partial().safeParse({
@@ -610,7 +617,14 @@ export async function updateVehicle(formData: FormData): Promise<VehicleActionRe
     action: "vehicle_updated",
     resource_type: "vehicle",
     resource_id: vehicleId,
-    metadata: { organization_id: organizationId, updated_fields: Object.keys(updateData) },
+    metadata: {
+      organization_id: organizationId,
+      branch_id: (updateData.branch_id as string | undefined) ?? existingVehicle.branch_id,
+      previous_branch_id: existingVehicle.branch_id,
+      actor_role: access.actorRole,
+      managed_on_behalf_of_vendor: access.actorRole === "super_admin",
+      updated_fields: Object.keys(updateData),
+    },
   });
 
   // Handle temporary uploaded images
@@ -669,8 +683,8 @@ export async function deleteVehicle(formData: FormData): Promise<VehicleActionRe
     return { success: false, error: "Vehicle ID and organization are required" };
   }
 
-  // Verify user has permission
-  await ensureUserCanManageOrganization(user.id, organizationId);
+  // Verify user has permission (org manager/owner OR platform Super Admin)
+  const access = await authorizeVehicleOrganizationAccess(user, organizationId);
 
   const supabase = createAdminClient();
 
@@ -734,7 +748,12 @@ export async function deleteVehicle(formData: FormData): Promise<VehicleActionRe
     action: "vehicle_deleted",
     resource_type: "vehicle",
     resource_id: vehicleId,
-    metadata: { organization_id: organizationId, soft_deleted: true },
+    metadata: {
+      organization_id: organizationId,
+      soft_deleted: true,
+      actor_role: access.actorRole,
+      managed_on_behalf_of_vendor: access.actorRole === "super_admin",
+    },
   });
 
   revalidateVehicleMutationCaches(organizationId, user.id);
@@ -744,7 +763,7 @@ export async function deleteVehicle(formData: FormData): Promise<VehicleActionRe
 
 export async function getVehicleFeatures(vehicleId: string, organizationId: string): Promise<string[]> {
   const user = await requireUser();
-  await ensureUserCanManageOrganization(user.id, organizationId);
+  await authorizeVehicleOrganizationAccess(user, organizationId);
 
   const supabase = createAdminClient();
   const { data } = await supabase
@@ -757,7 +776,7 @@ export async function getVehicleFeatures(vehicleId: string, organizationId: stri
 
 export async function getOrganizationVehicles(organizationId: string, page: number = 1, pageSize: number = 50) {
   const user = await requireUser();
-  await ensureUserCanManageOrganization(user.id, organizationId);
+  await authorizeVehicleOrganizationAccess(user, organizationId);
 
   const supabase = createAdminClient();
   const start = (page - 1) * pageSize;

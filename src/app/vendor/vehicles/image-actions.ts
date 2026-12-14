@@ -4,7 +4,7 @@ import { revalidatePath } from "next/cache";
 import { safeInvalidateTag } from "@/lib/cache/safe-cache";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { requireUser } from "@/lib/security/auth";
-import { ensureUserCanManageOrganization } from "@/lib/data/vendor";
+import { authorizeVehicleOrganizationAccess } from "@/lib/admin/vendor-fleet";
 import { invalidatePseoForVehicle } from "@/lib/seo/vehicle-invalidation";
 import { syncVehicleCompletenessStatus } from "./actions";
 import { z } from "zod";
@@ -54,7 +54,7 @@ export async function uploadTempVehicleImage(
   }
 
   // Verify user has permission
-  await ensureUserCanManageOrganization(user.id, organizationId);
+  await authorizeVehicleOrganizationAccess(user, organizationId);
 
   const supabase = createAdminClient();
 
@@ -131,7 +131,7 @@ export async function deleteTempVehicleImage(formData: FormData): Promise<{ succ
     return { success: false, error: "Missing required fields" };
   }
 
-  await ensureUserCanManageOrganization(user.id, organizationId);
+  await authorizeVehicleOrganizationAccess(user, organizationId);
   const supabase = createAdminClient();
 
   // Make sure it's a temp image to avoid deleting approved ones via this endpoint
@@ -168,7 +168,7 @@ export async function deleteVehicleImage(formData: FormData): Promise<ImageActio
   }
 
   // Verify user has permission
-  await ensureUserCanManageOrganization(user.id, organizationId);
+  const access = await authorizeVehicleOrganizationAccess(user, organizationId);
 
   const supabase = createAdminClient();
 
@@ -211,6 +211,8 @@ export async function deleteVehicleImage(formData: FormData): Promise<ImageActio
     metadata: {
       vehicle_id: image.vehicle_id,
       organization_id: organizationId,
+      actor_role: access.actorRole,
+      managed_on_behalf_of_vendor: access.actorRole === "super_admin",
     },
   });
 
@@ -235,7 +237,7 @@ export async function deleteVehicleImage(formData: FormData): Promise<ImageActio
 
 export async function getVehicleImages(vehicleId: string, organizationId: string) {
   const user = await requireUser();
-  await ensureUserCanManageOrganization(user.id, organizationId);
+  await authorizeVehicleOrganizationAccess(user, organizationId);
 
   const supabase = createAdminClient();
 

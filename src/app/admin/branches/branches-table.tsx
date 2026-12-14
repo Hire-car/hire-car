@@ -2,6 +2,7 @@
 
 /* eslint-disable @typescript-eslint/no-unused-vars */
 import { useState, useMemo, useDeferredValue } from "react";
+import Link from "next/link";
 import { DataTable, type DataTableColumn } from "@/components/data-table";
 import { Badge } from "@/components/ui/badge";
 import { Search, Sparkles } from "lucide-react";
@@ -24,6 +25,7 @@ interface BranchRow {
 interface AdminBranchesTableProps {
   data: BranchRow[];
   statusFilter?: string;
+  canManageVehicles?: boolean;
 }
 
 const statusBadgeVariant = (status: string) => {
@@ -36,7 +38,11 @@ const statusBadgeVariant = (status: string) => {
   }
 };
 
-export function AdminBranchesTable({ data, statusFilter = "all" }: AdminBranchesTableProps) {
+export function AdminBranchesTable({
+  data,
+  statusFilter = "all",
+  canManageVehicles = false,
+}: AdminBranchesTableProps) {
   const [search, setSearch] = useState("");
   const deferredSearch = useDeferredValue(search);
 
@@ -135,6 +141,13 @@ export function AdminBranchesTable({ data, statusFilter = "all" }: AdminBranches
                 variant="outline"
                 className="h-8 text-xs"
               />
+            )}
+            {canManageVehicles && (
+              <Link href={`/admin/branches/${row.id}/vehicles`}>
+                <Button variant="outline" size="sm" className="h-8 text-xs">
+                  Manage Vehicles
+                </Button>
+              </Link>
             )}
             <TransferBranchDialog branchId={row.id as string} branchName={row.name as string} />
           </div>

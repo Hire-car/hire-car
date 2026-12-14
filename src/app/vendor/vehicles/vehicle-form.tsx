@@ -30,6 +30,14 @@ interface VehicleFormProps {
   }>;
   isAtLimit: boolean;
   canUseAi?: boolean;
+  defaultBranchId?: string;
+  lockBranchSelection?: boolean;
+  cancelHref?: string;
+  afterSaveHref?: string;
+  contextBanner?: {
+    vendorName: string;
+    branchLabel?: string;
+  };
   editVehicle: {
     id: string;
     title: string;
@@ -89,6 +97,11 @@ export default function VehicleForm({
   branches,
   isAtLimit,
   canUseAi = false,
+  defaultBranchId,
+  lockBranchSelection = false,
+  cancelHref,
+  afterSaveHref,
+  contextBanner,
   editVehicle,
   editImages: initialEditImages,
 }: VehicleFormProps) {
@@ -291,11 +304,15 @@ export default function VehicleForm({
         setIdempotencyKey(generateIdempotencyKey());
         formEl.reset();
         startTransition(() => {
+          if (afterSaveHref) {
+            router.push(afterSaveHref);
+          }
           router.refresh();
         });
       } else {
+        const destination = afterSaveHref || cancelHref || "/vendor/vehicles";
         startTransition(() => {
-          router.push("/vendor/vehicles");
+          router.push(destination);
           router.refresh();
         });
       }
@@ -326,6 +343,19 @@ export default function VehicleForm({
           </p>
         </div>
       </div>
+
+      {contextBanner && (
+        <div className="mb-6 rounded-xl border border-orange-200 bg-orange-50/70 px-4 py-3 text-sm text-slate-900">
+          <p className="font-semibold">
+            Managing on behalf of vendor: <span className="text-orange-700">{contextBanner.vendorName}</span>
+          </p>
+          {contextBanner.branchLabel && (
+            <p className="mt-0.5 text-xs text-slate-600">
+              Destination branch: <span className="font-medium text-slate-900">{contextBanner.branchLabel}</span>
+            </p>
+          )}
+        </div>
+      )}
 
       {message && (
         <div className={`mb-6 rounded-lg p-4 flex gap-3 items-start border shadow-sm ${
@@ -371,8 +401,21 @@ export default function VehicleForm({
             
             <label className="grid gap-2 text-sm font-medium text-slate-900">
               Branch Location
-              <select name="branchId" defaultValue={editVehicle?.branch_id || ""} required className="rounded-lg border-slate-200 bg-white px-3 py-2.5 font-normal text-slate-900 focus:border-brand-500 focus:ring-brand-500 shadow-sm transition-all">
-                <option value="">Select a branch</option>
+              {lockBranchSelection && (editVehicle?.branch_id || defaultBranchId) && (
+                <input
+                  type="hidden"
+                  name="branchId"
+                  value={editVehicle?.branch_id || defaultBranchId || ""}
+                />
+              )}
+              <select
+                name={lockBranchSelection && (editVehicle?.branch_id || defaultBranchId) ? undefined : "branchId"}
+                defaultValue={editVehicle?.branch_id || defaultBranchId || ""}
+                disabled={Boolean(lockBranchSelection && (editVehicle?.branch_id || defaultBranchId))}
+                required
+                className="rounded-lg border-slate-200 bg-white px-3 py-2.5 font-normal text-slate-900 focus:border-brand-500 focus:ring-brand-500 shadow-sm transition-all disabled:bg-slate-100 disabled:text-slate-700"
+              >
+                {!lockBranchSelection && <option value="">Select a branch</option>}
                 {branches.map((b) => (
                   <option key={b.id} value={b.id}>
                     {formatBranchDisplayLocation(b) || b.name}
@@ -694,10 +737,10 @@ export default function VehicleForm({
             {isUploading ? "Uploading images..." : "Ready to save."}
           </div>
           <div className="flex gap-3 w-full sm:w-auto">
-            {editVehicle && (
+            {(editVehicle || cancelHref) && (
               <button
                 type="button"
-                onClick={() => router.push("/vendor/vehicles")}
+                onClick={() => router.push(cancelHref || "/vendor/vehicles")}
                 className="flex-1 sm:flex-none rounded-lg border border-slate-300 bg-white px-6 py-2.5 text-sm font-semibold text-slate-700 hover:bg-slate-50 transition-colors"
               >
                 Cancel

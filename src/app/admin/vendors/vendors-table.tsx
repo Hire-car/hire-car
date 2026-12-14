@@ -29,6 +29,7 @@ interface AdminVendorsTableProps {
   statusFilter: string;
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   moderateVendor: (action: string, vendorId: string, reason: string) => Promise<any>;
+  canManageListings?: boolean;
 }
 
 const statusBadgeVariant = (status: string) => {
@@ -41,7 +42,12 @@ const statusBadgeVariant = (status: string) => {
   }
 };
 
-export function AdminVendorsTable({ data, statusFilter, moderateVendor }: AdminVendorsTableProps) {
+export function AdminVendorsTable({
+  data,
+  statusFilter,
+  moderateVendor,
+  canManageListings = false,
+}: AdminVendorsTableProps) {
   const [search, setSearch] = useState("");
   const deferredSearch = useDeferredValue(search);
 
@@ -168,6 +174,13 @@ export function AdminVendorsTable({ data, statusFilter, moderateVendor }: AdminV
               loadingLabel="Restoring"
               className="bg-slate-800 hover:bg-slate-900 text-white shadow-sm rounded-xl px-4"
             />
+          )}
+          {canManageListings && (
+            <Link href={`/admin/vendors/${row.id}/listings`}>
+              <Button variant="outline" size="sm" className="rounded-xl">
+                Manage Listings
+              </Button>
+            </Link>
           )}
           <Link href={`/admin/audit?type=vendor&id=${row.id}`}>
             <Button variant="ghost" size="sm">Audit</Button>

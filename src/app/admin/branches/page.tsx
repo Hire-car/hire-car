@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { requireAdminRole } from "@/lib/security/auth";
+import { requireAdminRole, userIsOwnerOrSuperAdmin } from "@/lib/security/auth";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { safeUnstableCache } from "@/lib/cache/safe-cache";
 import { AdminBranchesTable } from "./branches-table";
@@ -78,8 +78,11 @@ const getCachedBranchesPageData = safeUnstableCache(
 );
 
 export default async function AdminBranchesPage({ searchParams }: AdminBranchesPageProps) {
-  await requireAdminRole(["moderator", "finance", "super_admin"]);
-  const params = searchParams ? await searchParams : {};
+  const user = await requireAdminRole(["moderator", "finance", "super_admin"]);
+  const [params, isSuperAdmin] = await Promise.all([
+    searchParams ? searchParams : Promise.resolve<{ status?: string }>({}),
+    userIsOwnerOrSuperAdmin(user),
+  ]);
   const rawStatus = params?.status?.trim().toLowerCase() || "all";
   const statusFilter = VALID_BRANCH_FILTERS.has(rawStatus) ? rawStatus : "all";
 
@@ -170,7 +173,11 @@ export default async function AdminBranchesPage({ searchParams }: AdminBranchesP
         ))}
       </div>
 
-      <AdminBranchesTable data={tableData} statusFilter={statusFilter} />
+      <AdminBranchesTable
+        data={tableData}
+        statusFilter={statusFilter}
+        canManageVehicles={isSuperAdmin}
+      />
     </div>
   );
 }

@@ -1,7 +1,7 @@
 "use server";
 
 import { generateVehicleAutofill } from "@/lib/ai/vehicle-seo";
-import { ensureUserCanManageOrganization } from "@/lib/data/vendor";
+import { authorizeVehicleOrganizationAccess } from "@/lib/admin/vendor-fleet";
 import { organizationHasFeature } from "@/lib/plan-features";
 import { requireUser } from "@/lib/security/auth";
 
@@ -27,7 +27,7 @@ export async function getVehicleAutofill(input: {
 }): Promise<VehicleAutofillResult> {
   try {
     const user = await requireUser();
-    await ensureUserCanManageOrganization(user.id, input.organizationId);
+    await authorizeVehicleOrganizationAccess(user, input.organizationId);
 
     const hasFeature = await organizationHasFeature(input.organizationId, "aiSeoContent");
     if (!hasFeature) {

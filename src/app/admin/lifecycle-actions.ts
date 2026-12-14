@@ -923,9 +923,13 @@ export async function softDeleteVehicleAction(
 
   revalidatePath("/admin/listings");
   revalidatePath("/admin/vehicles");
+  revalidatePath("/admin/vendors", "layout");
+  revalidatePath("/admin/branches", "layout");
   revalidatePath("/admin");
   revalidatePath("/search");
   safeRevalidateTag("admin-listings");
+  safeRevalidateTag("admin-vendors");
+  safeRevalidateTag("admin-branches");
   safeRevalidateTag("vehicles");
   safeRevalidateTag("public");
   safeRevalidateTag("featured");
@@ -1050,9 +1054,13 @@ export async function updateVehicleStatusAction(
 
   revalidatePath("/admin/listings");
   revalidatePath("/admin/vehicles");
+  revalidatePath("/admin/vendors", "layout");
+  revalidatePath("/admin/branches", "layout");
   revalidatePath("/admin");
   revalidatePath("/search");
   safeRevalidateTag("admin-listings");
+  safeRevalidateTag("admin-vendors");
+  safeRevalidateTag("admin-branches");
   safeRevalidateTag("vehicles");
   safeRevalidateTag("public");
   safeRevalidateTag("featured");
