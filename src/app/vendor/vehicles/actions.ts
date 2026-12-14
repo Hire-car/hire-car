@@ -29,15 +29,19 @@ function isMissingVehicleColumnError(
     error.code === "22P02" ||
     Boolean(
       error.message?.includes("suburb") ||
-        error.message?.includes("is_deleted") ||
-        error.message?.includes("deleted_at") ||
-        error.message?.includes("vehicle_images") ||
-        error.message?.includes("invalid input value for enum"),
+      error.message?.includes("is_deleted") ||
+      error.message?.includes("deleted_at") ||
+      error.message?.includes("vehicle_images") ||
+      error.message?.includes("invalid input value for enum"),
     )
   );
 }
 
-function revalidateVehicleMutationCaches(organizationId: string, userId?: string) {
+function revalidateVehicleMutationCaches(
+  organizationId: string,
+  userId?: string,
+  branchIds?: Array<string | null | undefined>,
+) {
   safeInvalidateTag(`vendor-vehicles-${organizationId}`);
   safeInvalidateTag(`vendor-metrics-${organizationId}`);
   if (userId) {
@@ -55,7 +59,11 @@ function revalidateVehicleMutationCaches(organizationId: string, userId?: string
   revalidatePath("/vendor/vehicles", "layout");
   revalidatePath("/vendor/dashboard");
   revalidatePath("/admin/listings");
+  revalidatePath(`/admin/vendors/${organizationId}/listings`);
   revalidatePath("/admin/vendors", "layout");
+  for (const bId of new Set((branchIds ?? []).filter((v): v is string => Boolean(v)))) {
+    revalidatePath(`/admin/branches/${bId}/vehicles`);
+  }
   revalidatePath("/admin/branches", "layout");
   revalidatePath("/search");
   revalidatePath("/");
@@ -242,18 +250,6 @@ export async function createVehicle(formData: FormData): Promise<VehicleActionRe
     const executeCreate = async (): Promise<VehicleActionResult> => {
       const supabase = createAdminClient();
 
-      const { data: orgData } = await supabase
-        .from("organizations")
-        .select("status, branches!inner(id, status)")
-        .eq("id", organizationId)
-        .eq("branches.id", branchId)
-        .single();
-
-      const matchedBranches = (orgData?.branches as unknown as Array<{ id: string; status?: string }> | null) ?? [];
-      if (!orgData || matchedBranches.some((b) => b.status === "deleted")) {
-        return { success: false, error: "Invalid branch or organization" };
-      }
-
       const duplicateId = await findExistingCreatedVehicle(supabase, {
         organizationId,
         branchId,
@@ -281,6 +277,18 @@ export async function createVehicle(formData: FormData): Promise<VehicleActionRe
           success: false,
           error: `Vehicle limit reached. Your ${limitInfo.planCode} plan allows ${limitInfo.limit} vehicles. Please upgrade to add more.`,
         };
+      }
+
+      const { data: orgData } = await supabase
+        .from("organizations")
+        .select("status, branches!inner(id, status)")
+        .eq("id", organizationId)
+        .eq("branches.id", branchId)
+        .single();
+
+      const matchedBranches = (orgData?.branches as unknown as Array<{ id: string; status?: string }> | null) ?? [];
+      if (!orgData || matchedBranches.some((b) => b.status === "deleted")) {
+        return { success: false, error: "Invalid branch or organization" };
       }
 
       let vehicleStatus = "pending";
@@ -407,7 +415,7 @@ export async function createVehicle(formData: FormData): Promise<VehicleActionRe
 
       await syncVehicleCompletenessStatus(vehicle.id, supabase);
 
-      revalidateVehicleMutationCaches(organizationId, user.id);
+      revalidateVehicleMutationCaches(organizationId, user.id, [branchId]);
       await invalidatePseoForVehicle(supabase, vehicle.id);
 
       return { success: true, vehicleId: vehicle.id };
@@ -639,7 +647,7 @@ export async function updateVehicle(formData: FormData): Promise<VehicleActionRe
           .eq("vehicle_id", vehicleId)
           .order("sort_order", { ascending: false })
           .limit(1);
-          
+
         let nextSortOrder = (existingImages?.[0]?.sort_order ?? -1) + 1;
 
         const newImages = tempImagePaths.map((path: string) => {
@@ -666,7 +674,10 @@ export async function updateVehicle(formData: FormData): Promise<VehicleActionRe
   // Sync completeness status based on details and images, and sync search index with true resolved status
   await syncVehicleCompletenessStatus(vehicleId, supabase);
 
-  revalidateVehicleMutationCaches(organizationId, user.id);
+  revalidateVehicleMutationCaches(organizationId, user.id, [
+    existingVehicle.branch_id,
+    data.branchId,
+  ]);
   revalidatePath(`/vendor/vehicles/${vehicleId}`);
   await invalidatePseoForVehicle(supabase, vehicleId);
 
@@ -691,7 +702,7 @@ export async function deleteVehicle(formData: FormData): Promise<VehicleActionRe
   // Verify vehicle belongs to organization
   const { data: existingVehicle } = await supabase
     .from("vehicles")
-    .select("id, status")
+    .select("id, status, branch_id")
     .eq("id", vehicleId)
     .eq("organization_id", organizationId)
     .single();
@@ -731,7 +742,7 @@ export async function deleteVehicle(formData: FormData): Promise<VehicleActionRe
   }
 
   // Evict immediately from Typesense & pSEO while keeping historical lead/booking assets intact
-  await deleteVehicleDocument(vehicleId).catch(() => {});
+  await deleteVehicleDocument(vehicleId).catch(() => { });
   await supabase.from("search_index_jobs").insert({
     vehicle_id: vehicleId,
     operation: "delete",
@@ -756,7 +767,9 @@ export async function deleteVehicle(formData: FormData): Promise<VehicleActionRe
     },
   });
 
-  revalidateVehicleMutationCaches(organizationId, user.id);
+  revalidateVehicleMutationCaches(organizationId, user.id, [
+    (existingVehicle as { branch_id?: string | null }).branch_id,
+  ]);
 
   return { success: true, vehicleId };
 }
@@ -848,7 +861,7 @@ export async function getVehicleImageCounts(vehicleIds: string[]): Promise<Recor
     .from("vehicle_images")
     .select("vehicle_id")
     .in("vehicle_id", vehicleIds);
-    
+
   return (data || []).reduce((acc: Record<string, number>, img: { vehicle_id: string }) => {
     acc[img.vehicle_id] = (acc[img.vehicle_id] || 0) + 1;
     return acc;

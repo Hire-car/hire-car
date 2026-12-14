@@ -175,7 +175,7 @@ export async function deleteVehicleImage(formData: FormData): Promise<ImageActio
   // Get image record with vehicle info
   const { data: image, error: imageError } = await supabase
     .from("vehicle_images")
-    .select("id, storage_path, vehicle_id, approved, vehicles!inner(organization_id)")
+    .select("id, storage_path, vehicle_id, approved, vehicles!inner(organization_id, branch_id)")
     .eq("id", imageId)
     .single();
 
@@ -184,7 +184,11 @@ export async function deleteVehicleImage(formData: FormData): Promise<ImageActio
   }
 
   // Verify vehicle belongs to organization
-  const vehicleOrgId = (image.vehicles as unknown as { organization_id: string }).organization_id;
+  const vehicleRelation = image.vehicles as unknown as {
+    organization_id: string;
+    branch_id?: string | null;
+  };
+  const vehicleOrgId = vehicleRelation.organization_id;
   if (vehicleOrgId !== organizationId) {
     return { success: false, error: "Access denied" };
   }
@@ -229,6 +233,10 @@ export async function deleteVehicleImage(formData: FormData): Promise<ImageActio
   revalidatePath("/vendor/vehicles", "layout");
   revalidatePath(`/vendor/vehicles/${image.vehicle_id}`);
   revalidatePath("/admin/listings");
+  revalidatePath(`/admin/vendors/${organizationId}/listings`);
+  if (vehicleRelation.branch_id) {
+    revalidatePath(`/admin/branches/${vehicleRelation.branch_id}/vehicles`);
+  }
 
   return { success: true, imageId, path: image.storage_path };
 }

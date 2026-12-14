@@ -34,6 +34,7 @@ interface VehicleFormProps {
   lockBranchSelection?: boolean;
   cancelHref?: string;
   afterSaveHref?: string;
+  onSuccess?: (info: { vehicleId: string; branchId: string; isEdit: boolean }) => void;
   contextBanner?: {
     vendorName: string;
     branchLabel?: string;
@@ -101,6 +102,7 @@ export default function VehicleForm({
   lockBranchSelection = false,
   cancelHref,
   afterSaveHref,
+  onSuccess,
   contextBanner,
   editVehicle,
   editImages: initialEditImages,
@@ -297,22 +299,46 @@ export default function VehicleForm({
 
       toast.success(editVehicle ? "Vehicle updated successfully!" : "Vehicle created successfully!");
 
+      const submittedBranchId = String(formData.get("branchId") || "");
+
       if (!editVehicle) {
         setPendingUploads([]);
         setNotes("");
         setFormState({ title: "", seats: 5, fuel: "Petrol", transmission: "Automatic", category: "Sedan" });
         setIdempotencyKey(generateIdempotencyKey());
         formEl.reset();
-        startTransition(() => {
-          if (afterSaveHref) {
-            router.push(afterSaveHref);
-          }
-          router.refresh();
+        if (onSuccess) {
+          onSuccess({
+            vehicleId: result.vehicleId,
+            branchId: submittedBranchId,
+            isEdit: false,
+          });
+        } else {
+          startTransition(() => {
+            if (afterSaveHref) {
+              if (typeof router.replace === "function") {
+                router.replace(afterSaveHref, { scroll: false });
+              } else {
+                router.push(afterSaveHref);
+              }
+            }
+            router.refresh();
+          });
+        }
+      } else if (onSuccess) {
+        onSuccess({
+          vehicleId: result.vehicleId,
+          branchId: submittedBranchId,
+          isEdit: true,
         });
       } else {
         const destination = afterSaveHref || cancelHref || "/vendor/vehicles";
         startTransition(() => {
-          router.push(destination);
+          if (typeof router.replace === "function") {
+            router.replace(destination, { scroll: false });
+          } else {
+            router.push(destination);
+          }
           router.refresh();
         });
       }

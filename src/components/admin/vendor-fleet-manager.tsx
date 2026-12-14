@@ -188,6 +188,27 @@ export function AdminVendorFleetManager({
   const afterSaveHref = buildScopedHref({ action: null, edit: null });
   const totalPages = Math.max(1, Math.ceil(totalCount / pageSize));
 
+  const handleVehicleFormSuccess = ({
+    branchId: savedBranchId,
+  }: {
+    vehicleId: string;
+    branchId: string;
+    isEdit: boolean;
+  }) => {
+    const destination =
+      entryMode === "vendor" && selectedBranchId && savedBranchId && savedBranchId !== selectedBranchId
+        ? basePath
+        : afterSaveHref;
+    startTransition(() => {
+      if (typeof router.replace === "function") {
+        router.replace(destination, { scroll: false });
+      } else {
+        router.push(destination);
+      }
+      router.refresh();
+    });
+  };
+
   return (
     <div className="space-y-6">
       {/* Top Context & Vendor Header */}
@@ -421,6 +442,7 @@ export function AdminVendorFleetManager({
               lockBranchSelection={Boolean(lockedBranch)}
               cancelHref={afterSaveHref}
               afterSaveHref={afterSaveHref}
+              onSuccess={handleVehicleFormSuccess}
               contextBanner={{
                 vendorName: vendor.name,
                 branchLabel: lockedBranch

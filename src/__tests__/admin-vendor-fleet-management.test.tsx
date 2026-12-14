@@ -2,7 +2,7 @@
  * @vitest-environment jsdom
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { AdminVendorsTable } from "@/app/admin/vendors/vendors-table";
 import { AdminBranchesTable } from "@/app/admin/branches/branches-table";
 import { AdminVendorFleetManager } from "@/components/admin/vendor-fleet-manager";
@@ -20,6 +20,7 @@ const SUPER_ADMIN_ID = "99999999-9999-4000-8000-000000000001";
 const MODERATOR_ID = "99999999-9999-4000-8000-000000000002";
 
 const pushMock = vi.fn();
+const replaceMock = vi.fn();
 const refreshMock = vi.fn();
 
 let currentUser: { id: string; email: string } = {
@@ -49,7 +50,7 @@ let dbState: {
   search_index_jobs: DbRow[];
 };
 
-const { updateVehicleStatusMock, softDeleteVehicleMock } = vi.hoisted(() => ({
+const { updateVehicleStatusMock, softDeleteVehicleMock, revalidatePathMock } = vi.hoisted(() => ({
   updateVehicleStatusMock: vi.fn(async () => ({
     success: true,
     message: "Vehicle status updated.",
@@ -58,17 +59,19 @@ const { updateVehicleStatusMock, softDeleteVehicleMock } = vi.hoisted(() => ({
     success: true,
     message: "Vehicle deleted.",
   })),
+  revalidatePathMock: vi.fn(),
 }));
 
 vi.mock("next/navigation", () => ({
   useRouter: () => ({
     push: pushMock,
+    replace: replaceMock,
     refresh: refreshMock,
   }),
 }));
 
 vi.mock("next/cache", () => ({
-  revalidatePath: vi.fn(),
+  revalidatePath: revalidatePathMock,
   revalidateTag: vi.fn(),
   updateTag: vi.fn(),
   unstable_cache: (fn: (...args: unknown[]) => unknown) => fn,
@@ -664,6 +667,12 @@ describe("Super Admin Vendor-Based Vehicle Listing Management", () => {
       expect(
         (log?.metadata as Record<string, unknown>)?.managed_on_behalf_of_vendor,
       ).toBe(true);
+      expect(revalidatePathMock).toHaveBeenCalledWith(
+        `/admin/vendors/${ORG_A}/listings`,
+      );
+      expect(revalidatePathMock).toHaveBeenCalledWith(
+        `/admin/branches/${BRANCH_A1}/vehicles`,
+      );
     }
 
     // 2. Reject selecting another vendor's branch
@@ -723,6 +732,9 @@ describe("Super Admin Vendor-Based Vehicle Listing Management", () => {
     expect((audit?.metadata as Record<string, unknown>)?.previous_branch_id).toBe(
       BRANCH_A1,
     );
+    expect(revalidatePathMock).toHaveBeenCalledWith(`/admin/vendors/${ORG_A}/listings`);
+    expect(revalidatePathMock).toHaveBeenCalledWith(`/admin/branches/${BRANCH_A1}/vehicles`);
+    expect(revalidatePathMock).toHaveBeenCalledWith(`/admin/branches/${BRANCH_A2}/vehicles`);
 
     // Cross-vendor edit attempt (VEH_B1 under ORG_A) rejected
     const crossFd = new FormData();
@@ -775,5 +787,30 @@ describe("Super Admin Vendor-Based Vehicle Listing Management", () => {
 
     expect(screen.getByText(/Managing on behalf of vendor:/)).toBeTruthy();
     expect(screen.getByText("Add New Vehicle")).toBeTruthy();
+
+    fireEvent.change(screen.getByPlaceholderText("e.g., 2023 Toyota Camry Hybrid"), {
+      target: { value: "2025 Kia Sportage" },
+    });
+    fireEvent.change(screen.getByPlaceholderText("e.g., Toyota"), {
+      target: { value: "Kia" },
+    });
+    fireEvent.change(screen.getByPlaceholderText("e.g., Camry"), {
+      target: { value: "Sportage" },
+    });
+    const yearInput = screen.getByLabelText("Year") as HTMLInputElement;
+    fireEvent.change(yearInput, { target: { value: "2025" } });
+    const priceInput = screen.getByPlaceholderText("75") as HTMLInputElement;
+    fireEvent.change(priceInput, { target: { value: "105" } });
+
+    const formEl = document.getElementById("vehicle-form") as HTMLFormElement;
+    fireEvent.submit(formEl);
+
+    await waitFor(() => {
+      expect(replaceMock).toHaveBeenCalledWith(
+        `/admin/branches/${BRANCH_A1}/vehicles`,
+        { scroll: false },
+      );
+      expect(refreshMock).toHaveBeenCalled();
+    });
   });
 });
