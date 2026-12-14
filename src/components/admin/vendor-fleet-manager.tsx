@@ -788,11 +788,35 @@ export function AdminVendorFleetManager({
                     </p>
                   </div>
                   <div>
+                    <span className="text-xs text-muted-foreground">Hourly Rate</span>
+                    <p className="font-semibold text-foreground">
+                      {detailVehicle.hourly_rate_aud != null
+                        ? `$${detailVehicle.hourly_rate_aud} AUD`
+                        : "—"}
+                    </p>
+                  </div>
+                  <div>
+                    <span className="text-xs text-muted-foreground">Weekend Rate</span>
+                    <p className="font-semibold text-foreground">
+                      {detailVehicle.weekend_rate_aud != null
+                        ? `$${detailVehicle.weekend_rate_aud} AUD`
+                        : "—"}
+                    </p>
+                  </div>
+                  <div>
                     <span className="text-xs text-muted-foreground">Weekly Rate</span>
                     <p className="font-semibold text-foreground">
                       {detailVehicle.weekly_rate_aud != null
                         ? `$${detailVehicle.weekly_rate_aud} AUD`
                         : "Not provided"}
+                    </p>
+                  </div>
+                  <div>
+                    <span className="text-xs text-muted-foreground">Monthly Rate</span>
+                    <p className="font-semibold text-foreground">
+                      {detailVehicle.monthly_rate_aud != null
+                        ? `$${detailVehicle.monthly_rate_aud} AUD`
+                        : "—"}
                     </p>
                   </div>
                   <div>
@@ -802,6 +826,48 @@ export function AdminVendorFleetManager({
                         ? `${detailVehicle.daily_distance_limit_km} km/day`
                         : "Unlimited"}
                     </p>
+                  </div>
+                  <div>
+                    <span className="text-xs text-muted-foreground">Extra Distance Fee</span>
+                    <p className="font-semibold text-foreground">
+                      {detailVehicle.extra_distance_fee_aud != null
+                        ? `$${detailVehicle.extra_distance_fee_aud} AUD/km`
+                        : "—"}
+                    </p>
+                  </div>
+                </div>
+
+                {/* Fees & Policies and Record Timestamps */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 rounded-xl border border-border bg-muted/20 p-4">
+                  <div>
+                    <span className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                      Booking Policies
+                    </span>
+                    <div className="mt-2 flex flex-wrap gap-1.5">
+                      <Badge variant="outline" className="text-xs">
+                        Free Delivery: {detailVehicle.free_delivery ? "Yes" : "No"}
+                      </Badge>
+                      <Badge variant="outline" className="text-xs">
+                        Free Cancellation: {detailVehicle.free_cancellation ? "Yes" : "No"}
+                      </Badge>
+                      <Badge variant="outline" className="text-xs">
+                        No Hidden Fees: {detailVehicle.no_hidden_fees ? "Yes" : "No"}
+                      </Badge>
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-2 gap-3">
+                    <div>
+                      <span className="text-xs text-muted-foreground">Created At</span>
+                      <p className="font-medium text-foreground">
+                        {formatAustralianDate(detailVehicle.created_at, "—")}
+                      </p>
+                    </div>
+                    <div>
+                      <span className="text-xs text-muted-foreground">Updated At</span>
+                      <p className="font-medium text-foreground">
+                        {formatAustralianDate(detailVehicle.updated_at, "—")}
+                      </p>
+                    </div>
                   </div>
                 </div>
 

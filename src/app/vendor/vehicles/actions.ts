@@ -436,17 +436,18 @@ export async function createVehicle(formData: FormData): Promise<VehicleActionRe
 }
 
 export async function updateVehicle(formData: FormData): Promise<VehicleActionResult> {
-  const user = await requireUser();
+  try {
+    const user = await requireUser();
 
-  const vehicleId = formData.get("vehicleId") as string;
-  const organizationId = formData.get("organizationId") as string;
+    const vehicleId = formData.get("vehicleId") as string;
+    const organizationId = formData.get("organizationId") as string;
 
-  if (!vehicleId || !organizationId) {
-    return { success: false, error: "Vehicle ID and organization are required" };
-  }
+    if (!vehicleId || !organizationId) {
+      return { success: false, error: "Vehicle ID and organization are required" };
+    }
 
-  // Verify user has permission (org manager/owner OR platform Super Admin)
-  const access = await authorizeVehicleOrganizationAccess(user, organizationId);
+    // Verify user has permission (org manager/owner OR platform Super Admin)
+    const access = await authorizeVehicleOrganizationAccess(user, organizationId);
 
   // Validate input
   const parseResult = vehicleSchema.partial().safeParse({
@@ -530,16 +531,19 @@ export async function updateVehicle(formData: FormData): Promise<VehicleActionRe
   if (data.freeCancellation !== undefined) updateData.free_cancellation = data.freeCancellation;
   if (data.noHiddenFees !== undefined) updateData.no_hidden_fees = data.noHiddenFees;
   if (data.branchId) {
-    // Verify new branch belongs to organization
+    // Verify new branch belongs to organization and is not soft-deleted
     const { data: branch } = await supabase
       .from("branches")
-      .select("id")
+      .select("id, status")
       .eq("id", data.branchId)
       .eq("organization_id", organizationId)
       .single();
 
     if (!branch) {
       return { success: false, error: "Invalid branch for this organization" };
+    }
+    if (branch.status === "deleted") {
+      return { success: false, error: "Cannot assign vehicle to a deleted branch" };
     }
     updateData.branch_id = data.branchId;
   }
@@ -674,14 +678,19 @@ export async function updateVehicle(formData: FormData): Promise<VehicleActionRe
   // Sync completeness status based on details and images, and sync search index with true resolved status
   await syncVehicleCompletenessStatus(vehicleId, supabase);
 
-  revalidateVehicleMutationCaches(organizationId, user.id, [
-    existingVehicle.branch_id,
-    data.branchId,
-  ]);
-  revalidatePath(`/vendor/vehicles/${vehicleId}`);
-  await invalidatePseoForVehicle(supabase, vehicleId);
+    revalidateVehicleMutationCaches(organizationId, user.id, [
+      existingVehicle.branch_id,
+      data.branchId,
+    ]);
+    revalidatePath(`/vendor/vehicles/${vehicleId}`);
+    await invalidatePseoForVehicle(supabase, vehicleId);
 
-  return { success: true, vehicleId };
+    return { success: true, vehicleId };
+  } catch (err) {
+    console.error("updateVehicle error:", err);
+    const message = err instanceof Error ? err.message : "An unexpected error occurred";
+    return { success: false, error: message };
+  }
 }
 
 export async function deleteVehicle(formData: FormData): Promise<VehicleActionResult> {

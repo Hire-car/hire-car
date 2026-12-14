@@ -2,7 +2,7 @@
  * @vitest-environment jsdom
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { AdminVendorsTable } from "@/app/admin/vendors/vendors-table";
 import { AdminBranchesTable } from "@/app/admin/branches/branches-table";
 import { AdminVendorFleetManager } from "@/components/admin/vendor-fleet-manager";
@@ -812,5 +812,146 @@ describe("Super Admin Vendor-Based Vehicle Listing Management", () => {
       );
       expect(refreshMock).toHaveBeenCalled();
     });
+  });
+
+  it("Test Hardening 1 & 3 (Deleted branch guard + View Details secondary pricing & timestamps)", async () => {
+    const BRANCH_DELETED = "22222222-2222-4000-8000-000000000099";
+    dbState.branches.push({
+      id: BRANCH_DELETED,
+      organization_id: ORG_A,
+      name: "Closed Branch",
+      city: "Sydney",
+      state: "NSW",
+      suburb: "Penrith",
+      address: "99 High St",
+      status: "deleted",
+      is_deleted: true,
+      phone: "0290009999",
+    });
+
+    const vehA1 = dbState.vehicles.find((v) => v.id === VEH_A1)!;
+    vehA1.hourly_rate_aud = 25;
+    vehA1.weekend_rate_aud = 145;
+    vehA1.monthly_rate_aud = 2400;
+    vehA1.extra_distance_fee_aud = 0.5;
+    vehA1.free_delivery = true;
+    vehA1.free_cancellation = false;
+    vehA1.no_hidden_fees = true;
+
+    const { getAdminVendorFleetData } = await import("@/lib/admin/vendor-fleet");
+    const { updateVehicle } = await import("@/app/vendor/vehicles/actions");
+
+    // 1. Deleted branch URL shortcut must return null so page triggers notFound()
+    const deletedBranchData = await getAdminVendorFleetData({
+      branchId: BRANCH_DELETED,
+    });
+    expect(deletedBranchData).toBeNull();
+
+    // 2. updateVehicle rejects reassigning vehicle to a soft-deleted branch
+    const reassignFd = new FormData();
+    reassignFd.set("vehicleId", VEH_A1);
+    reassignFd.set("organizationId", ORG_A);
+    reassignFd.set("branchId", BRANCH_DELETED);
+    const reassignRes = await updateVehicle(reassignFd);
+    expect(reassignRes.success).toBe(false);
+    if (!reassignRes.success) {
+      expect(reassignRes.error).toContain("deleted branch");
+    }
+    expect(dbState.vehicles.find((v) => v.id === VEH_A1)?.branch_id).toBe(BRANCH_A1);
+
+    // 3. View Details modal renders secondary pricing, policy flags, and formatted timestamps
+    const fleetData = (await getAdminVendorFleetData({
+      vendorId: ORG_A,
+    })) as AdminVendorFleetData;
+    render(
+      <AdminVendorFleetManager
+        data={fleetData}
+        basePath={`/admin/vendors/${ORG_A}/listings`}
+        createMode={false}
+      />,
+    );
+
+    fireEvent.click(screen.getAllByRole("button", { name: /View/i })[0]);
+    const dialog = screen.getByRole("dialog");
+    expect(within(dialog).getByText("$25 AUD")).toBeTruthy();
+    expect(within(dialog).getByText("$145 AUD")).toBeTruthy();
+    expect(within(dialog).getByText("$2400 AUD")).toBeTruthy();
+    expect(within(dialog).getByText("$0.5 AUD/km")).toBeTruthy();
+    expect(within(dialog).getByText("Free Delivery: Yes")).toBeTruthy();
+    expect(within(dialog).getByText("Free Cancellation: No")).toBeTruthy();
+    expect(within(dialog).getByText("No Hidden Fees: Yes")).toBeTruthy();
+    expect(within(dialog).getByText("Created At")).toBeTruthy();
+    expect(within(dialog).getByText("Updated At")).toBeTruthy();
+    expect(within(dialog).getByText("01/11/2026")).toBeTruthy();
+    expect(within(dialog).getByText("02/11/2026")).toBeTruthy();
+  });
+
+  it("Test Hardening 4a (Page Component Auth): blocks unauthorized users on AdminVendorListingsPage and AdminBranchVehiclesPage", async () => {
+    const { default: AdminVendorListingsPage } = await import(
+      "@/app/admin/vendors/[vendorId]/listings/page"
+    );
+    const { default: AdminBranchVehiclesPage } = await import(
+      "@/app/admin/branches/[branchId]/vehicles/page"
+    );
+
+    isSuperAdminMock = false;
+    currentUser = {
+      id: MODERATOR_ID,
+      email: "mod@hirecarmarketplace.com.au",
+    };
+
+    await expect(
+      AdminVendorListingsPage({
+        params: Promise.resolve({ vendorId: ORG_A }),
+        searchParams: Promise.resolve({}),
+      }),
+    ).rejects.toThrow("super_admin_only");
+
+    await expect(
+      AdminBranchVehiclesPage({
+        params: Promise.resolve({ branchId: BRANCH_A1 }),
+        searchParams: Promise.resolve({}),
+      }),
+    ).rejects.toThrow("super_admin_only");
+  });
+
+  it("Test Hardening 4b (Server Action Auth): rejects unauthorized updateVehicle, deleteVehicle, and uploadTempVehicleImage without mutating data", async () => {
+    const { updateVehicle, deleteVehicle } = await import(
+      "@/app/vendor/vehicles/actions"
+    );
+    const { uploadTempVehicleImage } = await import(
+      "@/app/vendor/vehicles/image-actions"
+    );
+
+    isSuperAdminMock = false;
+    isOrgMemberMock = false;
+    currentUser = {
+      id: MODERATOR_ID,
+      email: "mod@hirecarmarketplace.com.au",
+    };
+
+    const updFd = new FormData();
+    updFd.set("vehicleId", VEH_A1);
+    updFd.set("organizationId", ORG_A);
+    updFd.set("pricePerDayAud", "999");
+
+    const updRes = await updateVehicle(updFd);
+    expect(updRes.success).toBe(false);
+    if (!updRes.success) {
+      expect(updRes.error).toContain("permission");
+    }
+    expect(dbState.vehicles.find((v) => v.id === VEH_A1)?.price_per_day_aud).toBe(120);
+
+    const delFd = new FormData();
+    delFd.set("vehicleId", VEH_A1);
+    delFd.set("organizationId", ORG_A);
+    await expect(deleteVehicle(delFd)).rejects.toThrow(/permission/i);
+    expect(dbState.vehicles.find((v) => v.id === VEH_A1)?.status).toBe("approved");
+
+    const uploadFd = new FormData();
+    uploadFd.set("organizationId", ORG_A);
+    uploadFd.set("file", new File(["bytes"], "photo.png", { type: "image/png" }));
+    await expect(uploadTempVehicleImage(uploadFd)).rejects.toThrow(/permission/i);
+    expect(dbState.vehicle_images).toHaveLength(1);
   });
 });

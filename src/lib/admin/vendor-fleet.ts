@@ -256,6 +256,8 @@ export async function getAdminVendorFleetData(input: {
       .from("branches")
       .select("id, organization_id, name, city, state, suburb, address, status, phone")
       .eq("id", input.branchId)
+      .in("status", ACTIVE_VEHICLE_APPROVAL_STATUSES)
+      .or("is_deleted.is.null,is_deleted.eq.false")
       .maybeSingle();
 
     if (branchQuery.error && isMissingSchemaError(branchQuery.error)) {
@@ -263,6 +265,7 @@ export async function getAdminVendorFleetData(input: {
         .from("branches")
         .select("id, organization_id, name, city, state, address, status, phone")
         .eq("id", input.branchId)
+        .in("status", ACTIVE_VEHICLE_APPROVAL_STATUSES)
         .maybeSingle() as unknown as typeof branchQuery;
     }
 
@@ -271,6 +274,9 @@ export async function getAdminVendorFleetData(input: {
     }
 
     const b = branchQuery.data as Record<string, unknown>;
+    if (b.status === "deleted" || b.status === "archived" || b.is_deleted === true) {
+      return null;
+    }
     resolvedVendorId = String(b.organization_id);
     lockedBranch = {
       id: String(b.id),
