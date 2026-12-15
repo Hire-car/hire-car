@@ -62,13 +62,15 @@ export function CheckoutForm({
   interval, 
   organizationId, 
   isPopular, 
-  buttonText 
+  buttonText,
+  buttonClassName,
 }: { 
   plan: string; 
   interval: string; 
   organizationId: string; 
   isPopular: boolean;
   buttonText: string;
+  buttonClassName?: string;
 }) {
   const [loading, setLoading] = useState(false);
 
@@ -104,11 +106,14 @@ export function CheckoutForm({
       <button
         type="submit"
         disabled={loading}
-        className={`w-full rounded-xl py-2.5 text-sm font-semibold transition-all flex items-center justify-center gap-2 disabled:opacity-50 ${
-          isPopular
-            ? "bg-amber-500 text-white hover:bg-amber-600 shadow-sm"
-            : "bg-slate-950 text-white hover:bg-slate-800"
-        }`}
+        className={`${
+          buttonClassName ??
+          `w-full rounded-xl py-2.5 text-sm font-semibold transition-all flex items-center justify-center gap-2 ${
+            isPopular
+              ? "bg-amber-500 text-white hover:bg-amber-600 shadow-sm"
+              : "bg-slate-950 text-white hover:bg-slate-800"
+          }`
+        } disabled:opacity-50`}
       >
         {loading ? "Loading..." : buttonText}
         <ArrowRight className="h-4 w-4" />

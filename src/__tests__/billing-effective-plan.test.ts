@@ -476,4 +476,150 @@ describe("Effective Plan Resolver, Admin Dual-Write, Backfill & Vendor Billing S
     expect(sql).toContain("CREATE OR REPLACE FUNCTION public.admin_assign_branch_plan");
     expect(sql).toContain("app_private.is_owner_or_super_admin()");
   });
+
+  it("7. VendorBillingPage highlights '10 leads / month' (orange) for Growth and '25 leads / month' (blue) for Pro, with zero 'leads' copy on Starter", async () => {
+    mockState.orgSubscriptions.set(ORG_ID, {
+      id: "sub-starter",
+      organization_id: ORG_ID,
+      plan_code: "starter",
+      status: "active",
+      payment_source: "manual_offline",
+    });
+
+    const starterEl = await VendorBillingPage({
+      searchParams: Promise.resolve({}),
+    });
+    const starterHtml = renderToStaticMarkup(starterEl);
+
+    const starterCardStart = starterHtml.indexOf('data-testid="billing-plan-card-starter"');
+    const growthCardStart = starterHtml.indexOf('data-testid="billing-plan-card-growth"');
+    const proCardStart = starterHtml.indexOf('data-testid="billing-plan-card-pro"');
+    expect(starterCardStart).toBeGreaterThan(-1);
+    expect(growthCardStart).toBeGreaterThan(starterCardStart);
+    expect(proCardStart).toBeGreaterThan(growthCardStart);
+
+    const starterCardHtml = starterHtml.slice(starterCardStart, growthCardStart);
+    expect(starterCardHtml).not.toMatch(/\bleads\b/i);
+    expect(starterHtml).not.toContain("billing-current-leads-starter");
+    expect(starterHtml).not.toContain("billing-plan-leads-starter");
+
+    const currentIncludesStart = starterHtml.indexOf('data-testid="billing-current-plan-includes"');
+    const currentIncludesEnd = starterHtml.indexOf("Total vehicles listed");
+    expect(starterHtml.slice(currentIncludesStart, currentIncludesEnd)).not.toMatch(/\bleads\b/i);
+
+    expect(starterHtml).toContain("billing-plan-leads-growth");
+    expect(starterHtml).toContain("10 leads / month");
+    expect(starterHtml).toContain("bg-orange-50");
+    expect(starterHtml).toContain("text-orange-700");
+
+    expect(starterHtml).toContain("billing-plan-leads-pro");
+    expect(starterHtml).toContain("25 leads / month");
+    expect(starterHtml).toContain("bg-blue-50");
+    expect(starterHtml).toContain("text-blue-700");
+
+    // Current Plan view also shows the highlighted monthly leads allowance when Growth or Pro is active
+    mockState.orgSubscriptions.set(ORG_ID, {
+      id: "sub-growth",
+      organization_id: ORG_ID,
+      plan_code: "growth",
+      status: "active",
+      payment_source: "manual_offline",
+    });
+
+    const growthEl = await VendorBillingPage({
+      searchParams: Promise.resolve({}),
+    });
+    const growthHtml = renderToStaticMarkup(growthEl);
+    expect(growthHtml).toContain("billing-current-leads-growth");
+    expect(growthHtml).toContain("10 leads / month");
+
+    mockState.orgSubscriptions.set(ORG_ID, {
+      id: "sub-pro",
+      organization_id: ORG_ID,
+      plan_code: "pro",
+      status: "active",
+      payment_source: "manual_offline",
+    });
+
+    const proEl = await VendorBillingPage({
+      searchParams: Promise.resolve({}),
+    });
+    const proHtml = renderToStaticMarkup(proEl);
+    expect(proHtml).toContain("billing-current-leads-pro");
+    expect(proHtml).toContain("25 leads / month");
+  });
+
+  it("8. VendorBillingPage plan cards match /pricing content, badges, annual toggle, current plan indicator, and checkout CTAs while preserving Billing History", async () => {
+    // When no active plan exists, CTA buttons show 'Start listing'
+    const noPlanEl = await VendorBillingPage({
+      searchParams: Promise.resolve({}),
+    });
+    const noPlanHtml = renderToStaticMarkup(noPlanEl);
+    expect(noPlanHtml).toContain("Start listing");
+    expect(noPlanHtml).toContain("Most Popular");
+    expect(noPlanHtml).toContain("Best Value");
+    expect(noPlanHtml).toContain("Billing History");
+    expect(noPlanHtml).toContain("Business &amp; Enterprise");
+
+    // When Starter is active, Starter card shows 'Current plan' badge and Growth/Pro show 'Upgrade to ...'
+    mockState.orgSubscriptions.set(ORG_ID, {
+      id: "sub-starter-cards",
+      organization_id: ORG_ID,
+      plan_code: "starter",
+      status: "active",
+      payment_source: "manual_offline",
+    });
+
+    const starterEl = await VendorBillingPage({
+      searchParams: Promise.resolve({}),
+    });
+    const starterHtml = renderToStaticMarkup(starterEl);
+
+    const starterStart = starterHtml.indexOf('data-testid="billing-plan-card-starter"');
+    const growthStart = starterHtml.indexOf('data-testid="billing-plan-card-growth"');
+    const proStart = starterHtml.indexOf('data-testid="billing-plan-card-pro"');
+    const starterCard = starterHtml.slice(starterStart, growthStart);
+    const growthCard = starterHtml.slice(growthStart, proStart);
+    const proCard = starterHtml.slice(proStart);
+
+    expect(starterCard).toContain("billing-current-badge-starter");
+    expect(starterCard).toContain("5 vehicles");
+    expect(starterCard).toContain("1 branch");
+    expect(starterCard).toContain("Lead email notifications");
+    expect(starterCard).toContain("Basic analytics");
+    expect(starterCard).toContain("Email support");
+    expect(starterCard).not.toMatch(/\bleads\b/i);
+
+    expect(growthCard).toContain("$49");
+    expect(growthCard).toContain("Most Popular");
+    expect(growthCard).toContain("20 vehicles");
+    expect(growthCard).toContain("3 branches");
+    expect(growthCard).toContain("10 leads / month");
+    expect(growthCard).toContain("Real-time lead alerts");
+    expect(growthCard).toContain("Advanced analytics");
+    expect(growthCard).toContain("Priority email + Phone support");
+    expect(growthCard).toContain("Upgrade to Growth");
+
+    expect(proCard).toContain("$99");
+    expect(proCard).toContain("Best Value");
+    expect(proCard).toContain("50 vehicles");
+    expect(proCard).toContain("Unlimited branches");
+    expect(proCard).toContain("25 leads / month");
+    expect(proCard).toContain("Full analytics + exports");
+    expect(proCard).toContain("Featured placement eligibility");
+    expect(proCard).toContain("Bulk vehicle upload");
+    expect(proCard).toContain("API access");
+    expect(proCard).toContain("Dedicated Phone, Priority Email, Account Manager, Same-Day Response");
+    expect(proCard).toContain("Upgrade to Pro");
+
+    // Annual interval displays discounted annual pricing and effective monthly savings
+    const annualEl = await VendorBillingPage({
+      searchParams: Promise.resolve({ interval: "annual" }),
+    });
+    const annualHtml = renderToStaticMarkup(annualEl);
+    expect(annualHtml).toContain("$216");
+    expect(annualHtml).toContain("$529");
+    expect(annualHtml).toContain("$1069");
+    expect(annualHtml).toContain("Save 10%");
+  });
 });
