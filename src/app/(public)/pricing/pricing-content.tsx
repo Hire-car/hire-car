@@ -15,6 +15,7 @@ const PLANS = [
     monthlyPrice: 20,
     annualPrice: 216,
     vehicles: 5,
+    leadsPerMonth: 0,
     highlight: false,
     badge: null,
     cta: "Start listing",
@@ -37,6 +38,7 @@ const PLANS = [
     monthlyPrice: 49,
     annualPrice: 529,
     vehicles: 20,
+    leadsPerMonth: 10,
     highlight: true,
     badge: "Most Popular",
     cta: "Start listing",
@@ -59,6 +61,7 @@ const PLANS = [
     monthlyPrice: 99,
     annualPrice: 1069,
     vehicles: 50,
+    leadsPerMonth: 25,
     highlight: false,
     badge: "Best Value",
     cta: "Start listing",
@@ -216,68 +219,109 @@ export function PricingContent() {
                     </span>
                   )}
 
-                  <div className="mb-8">
-                    <h2 className="text-2xl font-black text-slate-900">{plan.name}</h2>
-                    <p className="mt-2 text-sm text-slate-500 font-medium">{plan.description}</p>
+                  <div data-testid={`plan-card-${plan.code}`} className="flex flex-col flex-1">
+                    <div className="mb-8">
+                      <h2 className="text-2xl font-black text-slate-900">{plan.name}</h2>
+                      <p className="mt-2 text-sm text-slate-500 font-medium">{plan.description}</p>
 
-                    <div className="mt-6 flex items-baseline gap-1">
-                      <span className="text-6xl font-black text-slate-900 tracking-tight">${price}</span>
-                      <span className="text-slate-500 font-medium">/{annual ? "year" : "month"}</span>
-                    </div>
-                    {annual && (
-                      <div className="mt-2 space-y-1">
-                        <p className="text-xs text-slate-500 font-medium">
-                          ${Math.round(plan.annualPrice / 12)}/month effective
-                        </p>
-                        <p className="text-xs text-emerald-600 font-bold bg-emerald-50 inline-block px-2 py-1 rounded-md">
-                          Save ${plan.monthlyPrice * 12 - plan.annualPrice}/year vs monthly
-                        </p>
+                      <div className="mt-6 flex items-baseline gap-1">
+                        <span className="text-6xl font-black text-slate-900 tracking-tight">${price}</span>
+                        <span className="text-slate-500 font-medium">/{annual ? "year" : "month"}</span>
                       </div>
-                    )}
-                    {!annual && (
-                      <p className="mt-2 text-xs text-transparent bg-transparent inline-block px-2 py-1 rounded-md select-none">&nbsp;</p>
-                    )}
-                  </div>
+                      {annual && (
+                        <div className="mt-2 space-y-1">
+                          <p className="text-xs text-slate-500 font-medium">
+                            ${Math.round(plan.annualPrice / 12)}/month effective
+                          </p>
+                          <p className="text-xs text-emerald-600 font-bold bg-emerald-50 inline-block px-2 py-1 rounded-md">
+                            Save ${plan.monthlyPrice * 12 - plan.annualPrice}/year vs monthly
+                          </p>
+                        </div>
+                      )}
+                      {!annual && (
+                        <p className="mt-2 text-xs text-transparent bg-transparent inline-block px-2 py-1 rounded-md select-none">&nbsp;</p>
+                      )}
+                    </div>
 
-                  <ul className="space-y-4 mb-10 flex-1">
-                    {[
-                      { text: plan.features.listings, included: true },
-                      { text: plan.features.branches === "Unlimited" ? "Unlimited branches" : plan.features.branches, included: true },
-                      { text: "Lead email notifications", included: true },
-                      { text: "Real-time lead alerts", included: plan.features.realtime },
-                      { text: plan.features.analytics === "Full + exports" ? "Full analytics + exports" : `${plan.features.analytics} analytics`, included: true },
-                      { text: "Featured placement eligibility", included: plan.features.featured },
-                      { text: "Bulk vehicle upload", included: plan.features.bulk },
-                      { text: "API access", included: plan.features.api },
-                      { text: plan.code === "pro" ? plan.features.support : `${plan.features.support} support`, included: true },
-                    ].map((feat, i) => (
-                      <li key={i} className={`flex items-center gap-3 text-sm font-medium ${feat.included ? "text-slate-700" : "text-slate-400"}`}>
+                    <ul className="space-y-4 mb-10 flex-1">
+                      <li className="flex items-center gap-3 text-sm font-medium text-slate-700">
                         <span className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-xs font-bold ${
-                          feat.included 
-                            ? plan.highlight ? "bg-orange-100 text-[#ea580c]" : "bg-emerald-50 text-emerald-600"
-                            : "bg-slate-100 text-slate-400"
+                          plan.highlight ? "bg-orange-100 text-[#ea580c]" : "bg-emerald-50 text-emerald-600"
                         }`}>
-                          {feat.included ? "✓" : <X className="h-3 w-3" />}
+                          ✓
                         </span>
-                        {feat.text}
+                        {plan.features.listings}
                       </li>
-                    ))}
-                  </ul>
+                      <li className="flex items-center gap-3 text-sm font-medium text-slate-700">
+                        <span className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-xs font-bold ${
+                          plan.highlight ? "bg-orange-100 text-[#ea580c]" : "bg-emerald-50 text-emerald-600"
+                        }`}>
+                          ✓
+                        </span>
+                        {plan.features.branches === "Unlimited" ? "Unlimited branches" : plan.features.branches}
+                      </li>
+                      {plan.leadsPerMonth > 0 && (
+                        <li
+                          data-testid={`plan-leads-item-${plan.code}`}
+                          className={`flex items-center gap-3 rounded-xl border px-3 py-2 text-sm font-bold ${
+                            plan.code === "pro"
+                              ? "border-blue-200/80 bg-blue-50 text-blue-700"
+                              : "border-orange-200/80 bg-orange-50 text-orange-700"
+                          }`}
+                        >
+                          <span
+                            className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full ${
+                              plan.code === "pro"
+                                ? "bg-blue-100 text-blue-600"
+                                : "bg-orange-100 text-orange-600"
+                            }`}
+                          >
+                            {plan.code === "pro" ? (
+                              <Star className="h-3.5 w-3.5 fill-current" />
+                            ) : (
+                              <Sparkles className="h-3.5 w-3.5" />
+                            )}
+                          </span>
+                          {plan.leadsPerMonth} leads / month
+                        </li>
+                      )}
+                      {[
+                        { text: "Lead email notifications", included: true },
+                        { text: "Real-time lead alerts", included: plan.features.realtime },
+                        { text: plan.features.analytics === "Full + exports" ? "Full analytics + exports" : `${plan.features.analytics} analytics`, included: true },
+                        { text: "Featured placement eligibility", included: plan.features.featured },
+                        { text: "Bulk vehicle upload", included: plan.features.bulk },
+                        { text: "API access", included: plan.features.api },
+                        { text: plan.code === "pro" ? plan.features.support : `${plan.features.support} support`, included: true },
+                      ].map((feat, i) => (
+                        <li key={i} className={`flex items-center gap-3 text-sm font-medium ${feat.included ? "text-slate-700" : "text-slate-400"}`}>
+                          <span className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-xs font-bold ${
+                            feat.included
+                              ? plan.highlight ? "bg-orange-100 text-[#ea580c]" : "bg-emerald-50 text-emerald-600"
+                              : "bg-slate-100 text-slate-400"
+                          }`}>
+                            {feat.included ? "✓" : <X className="h-3 w-3" />}
+                          </span>
+                          {feat.text}
+                        </li>
+                      ))}
+                    </ul>
 
-                  <div className="mt-auto">
-                    <Link
-                      href={`/vendor/upgrade?plan=${plan.code}&interval=${annual ? "annual" : "monthly"}`}
-                      className={`w-full rounded-full py-4 text-base font-bold transition-all flex items-center justify-center gap-2 ${
-                        plan.highlight
-                          ? "bg-gradient-to-r from-[#ea580c] to-amber-500 text-white hover:shadow-lg hover:shadow-orange-500/30 hover:scale-[1.02]"
-                          : "bg-slate-900 text-white hover:bg-slate-800 hover:scale-[1.02]"
-                      }`}
-                    >
-                      {plan.cta}
-                      <ArrowRight className="h-4 w-4" />
-                    </Link>
+                    <div className="mt-auto">
+                      <Link
+                        href={`/vendor/upgrade?plan=${plan.code}&interval=${annual ? "annual" : "monthly"}`}
+                        className={`w-full rounded-full py-4 text-base font-bold transition-all flex items-center justify-center gap-2 ${
+                          plan.highlight
+                            ? "bg-gradient-to-r from-[#ea580c] to-amber-500 text-white hover:shadow-lg hover:shadow-orange-500/30 hover:scale-[1.02]"
+                            : "bg-slate-900 text-white hover:bg-slate-800 hover:scale-[1.02]"
+                        }`}
+                      >
+                        {plan.cta}
+                        <ArrowRight className="h-4 w-4" />
+                      </Link>
+                    </div>
+                    <p className="mt-4 text-center text-xs font-medium text-slate-400">Secure checkout via Stripe</p>
                   </div>
-                  <p className="mt-4 text-center text-xs font-medium text-slate-400">Secure checkout via Stripe</p>
                 </MotionScroll>
               );
             })}
