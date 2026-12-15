@@ -15,7 +15,7 @@ export const getCachedVehicleDetails = unstable_cache(
         .from("vehicles")
         .select(`
           id, slug, title, notes, make, model, year, seats, fuel, transmission, category,
-          price_per_day_aud, weekly_rate_aud, offer_price_aud, offer_label, daily_distance_limit_km, extra_distance_fee_aud, instant_book, status, is_deleted, organization_id, branch_id, views_count,
+          price_per_day_aud, weekly_rate_aud, offer_price_aud, offer_label, daily_distance_limit_km, extra_distance_fee_aud, instant_book, no_hidden_fees, status, is_deleted, organization_id, branch_id, views_count,
           organizations(id, name, slug, status, verified_at),
           branches(name, city, state, suburb, postcode, status, is_deleted, phone, whatsapp),
           vehicle_images(id, storage_path, alt_text, sort_order, approved),
@@ -49,7 +49,8 @@ export const getCachedVehicleDetails = unstable_cache(
         error.code === "PGRST204" ||
         error.message.includes("suburb") ||
         error.message.includes("postcode") ||
-        error.message.includes("is_deleted"))
+        error.message.includes("is_deleted") ||
+        error.message.includes("no_hidden_fees"))
     ) {
       const fallback = await runLegacy();
       vehicle = fallback.data as unknown as typeof vehicle;
@@ -187,7 +188,7 @@ export const getCachedSimilarVehicles = unstable_cache(
     ) => {
       const selectWithSuburb = `
         id, slug, title, make, model, year, seats, fuel, transmission, category,
-        price_per_day_aud, offer_price_aud, weekly_rate_aud, status, instant_book,
+        price_per_day_aud, offer_price_aud, weekly_rate_aud, status, instant_book, no_hidden_fees,
         organizations!inner(name, slug, status),
         branches!inner(name, city, state, suburb, status),
         vehicle_images(storage_path, approved, sort_order)
@@ -215,7 +216,8 @@ export const getCachedSimilarVehicles = unstable_cache(
         res.error &&
         (res.error.code === "42703" ||
           res.error.code === "PGRST204" ||
-          res.error.message.includes("suburb"))
+          res.error.message.includes("suburb") ||
+          res.error.message.includes("no_hidden_fees"))
       ) {
         res = (await supabase
           .from("vehicles")
@@ -276,6 +278,7 @@ export const getCachedSimilarVehicles = unstable_cache(
         branchName: branch.name,
         verified: true,
         instantBook: v.instant_book || false,
+        noHiddenFees: (v as { no_hidden_fees?: boolean | null }).no_hidden_fees === true,
         imageCount: imgs.length || 1,
       };
     });

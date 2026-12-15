@@ -10,7 +10,7 @@ import {
   invalidateVendorContext,
 } from "@/lib/data/vendor";
 import { formatBranchDisplayLocation } from "@/lib/locations/format";
-import { getOrganizationVehicles, getVehicleFeatures, getVehicleImageCounts } from "./actions";
+import { getOrganizationVehicles, getVehicleFeatures } from "./actions";
 import { getVehicleImages } from "./image-actions";
 import VehicleForm from "./vehicle-form";
 import { DeleteVehicleButton } from "./delete-button";
@@ -81,9 +81,6 @@ async function VehiclesContent({ searchParams }: VehiclesPageProps) {
       editImages = await getVehicleImages(params.edit, selectedOrgId);
     }
   }
-
-  const vehicleIds = vehicles.map((v) => v.id);
-  const imageCounts = await getVehicleImageCounts(vehicleIds);
 
   const isAtLimit = !limitInfo.hasActiveSubscription || (limitInfo.hasLimit && limitInfo.currentCount >= (limitInfo.limit ?? 0));
   const usagePercent = limitInfo.limit && limitInfo.limit > 0 ? Math.min((limitInfo.currentCount / limitInfo.limit) * 100, 100) : 0;
@@ -241,16 +238,9 @@ async function VehiclesContent({ searchParams }: VehiclesPageProps) {
                       </div>
 
                       {vehicle.status === "pending" && (
-                        <div className="flex flex-col gap-1 text-xs text-amber-700 bg-amber-50 rounded-lg px-3 py-2 border border-amber-100 w-fit">
-                          <div className="flex items-center gap-1.5 font-semibold">
-                            <AlertCircle className="h-3.5 w-3.5 shrink-0" />
-                            <span>Missing details to be active:</span>
-                          </div>
-                          <ul className="flex flex-col gap-0.5 ml-5 list-disc font-medium">
-                            {(!vehicle.vin && !vehicle.license_plate) && <li>VIN or License Plate</li>}
-                            {!vehicle.color && <li>Color</li>}
-                            {!(imageCounts[vehicle.id] > 0) && <li>At least 1 Image</li>}
-                          </ul>
+                        <div className="flex items-center gap-1.5 text-xs font-medium text-amber-700 bg-amber-50 rounded-lg px-3 py-2 border border-amber-100 w-fit">
+                          <AlertCircle className="h-3.5 w-3.5 shrink-0" />
+                          <span>Pending activation — verify an active branch subscription or await moderation review.</span>
                         </div>
                       )}
 

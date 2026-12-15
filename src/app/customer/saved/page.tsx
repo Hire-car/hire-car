@@ -17,7 +17,7 @@ export default async function SavedVehiclesPage() {
       vehicle_id,
       vehicles(
         id, slug, title, make, model, year, seats, fuel, transmission, category,
-        price_per_day_aud, instant_book, status,
+        price_per_day_aud, instant_book, no_hidden_fees, status,
         branches(city, state, name),
         organizations(name, slug, verified_at),
         vehicle_images(storage_path, approved, sort_order)
@@ -33,7 +33,7 @@ export default async function SavedVehiclesPage() {
       type V = {
         id: string; slug: string; title: string; make: string; model: string; year: number;
         seats: number; fuel: string; transmission: string; category: string;
-        price_per_day_aud: number; instant_book: boolean; status: string;
+        price_per_day_aud: number; instant_book: boolean; no_hidden_fees?: boolean | null; status: string;
         branches: { city: string; state: string; name: string };
         organizations: { name: string; slug: string; verified_at: string | null };
         vehicle_images: VehicleImageRecord[];
@@ -61,6 +61,7 @@ export default async function SavedVehiclesPage() {
         branchName: v.branches?.name ?? "",
         verified: !!v.organizations?.verified_at,
         instantBook: v.instant_book,
+        noHiddenFees: v.no_hidden_fees === true,
         imageCount: imgs.length || 1,
       };
     })

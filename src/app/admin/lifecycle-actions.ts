@@ -1093,6 +1093,103 @@ export async function updateVehicleStatusAction(
   };
 }
 
+/**
+ * Owner / Super Admin batch activation action for moving existing `suspended`
+ * vehicle listings to `approved` after explicit admin confirmation.
+ * Reuses `updateVehicleStatusAction` so audit logs, storage bucket promotion,
+ * Typesense upsert, pSEO invalidation, and cache tags all execute per vehicle.
+ */
+export async function approveSuspendedVehiclesAction(
+  vehicleIds: string[],
+): Promise<
+  AdminActionResponse<{
+    approvedIds: string[];
+    skippedIds: string[];
+    failedIds: string[];
+  }>
+> {
+  const auth = await authorizeOwnerAction();
+  if ("errorResponse" in auth) {
+    return auth.errorResponse as AdminActionResponse<{
+      approvedIds: string[];
+      skippedIds: string[];
+      failedIds: string[];
+    }>;
+  }
+
+  const uuidRegex = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+  const uniqueIds = Array.from(
+    new Set((Array.isArray(vehicleIds) ? vehicleIds : []).map((id) => String(id).trim())),
+  ).filter((id) => uuidRegex.test(id));
+
+  if (uniqueIds.length === 0) {
+    return {
+      success: false,
+      message: "Select at least one valid suspended vehicle ID to approve.",
+    };
+  }
+
+  if (uniqueIds.length > 100) {
+    return {
+      success: false,
+      message: "Batch activation is limited to 100 vehicles per request.",
+    };
+  }
+
+  const supabase = createAdminClient();
+  const { data: candidates, error: fetchErr } = await supabase
+    .from("vehicles")
+    .select("id, status, is_deleted")
+    .in("id", uniqueIds);
+
+  if (fetchErr) {
+    return {
+      success: false,
+      message: `Failed to inspect candidate vehicles: ${fetchErr.message}`,
+    };
+  }
+
+  const candidateMap = new Map(
+    (candidates ?? []).map((row) => [
+      String(row.id),
+      row as { id: string; status?: string | null; is_deleted?: boolean | null },
+    ]),
+  );
+
+  const approvedIds: string[] = [];
+  const skippedIds: string[] = [];
+  const failedIds: string[] = [];
+
+  for (const id of uniqueIds) {
+    const row = candidateMap.get(id);
+    if (!row || row.status !== "suspended" || row.is_deleted === true) {
+      skippedIds.push(id);
+      continue;
+    }
+
+    const res = await updateVehicleStatusAction(id, "approved");
+    if (res.success) {
+      approvedIds.push(id);
+    } else {
+      failedIds.push(id);
+    }
+  }
+
+  if (approvedIds.length === 0 && failedIds.length > 0) {
+    return {
+      success: false,
+      message: `Failed to approve suspended vehicles (${failedIds.length} failed).`,
+      data: { approvedIds, skippedIds, failedIds },
+    };
+  }
+
+  return {
+    success: true,
+    message: `Approved ${approvedIds.length} suspended vehicle(s)${skippedIds.length > 0 ? ` (${skippedIds.length} skipped)` : ""}.`,
+    data: { approvedIds, skippedIds, failedIds },
+  };
+}
+
 export interface CreateVendorAndBranchResult {
   organizationId: string;
   organizationSlug: string;

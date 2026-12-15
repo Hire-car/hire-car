@@ -25,6 +25,9 @@ type RawVehicleRow = {
   daily_distance_limit_km: number | null;
   extra_distance_fee_aud: number | null;
   instant_book: boolean;
+  free_delivery?: boolean | null;
+  free_cancellation?: boolean | null;
+  no_hidden_fees?: boolean | null;
   status?: string | null;
   is_deleted?: boolean | null;
   created_at?: string | null;
@@ -67,7 +70,10 @@ function isSchemaColumnFallbackError(
     Boolean(
       error.message?.includes("suburb") ||
         error.message?.includes("offer_price_aud") ||
-        error.message?.includes("is_deleted"),
+        error.message?.includes("is_deleted") ||
+        error.message?.includes("no_hidden_fees") ||
+        error.message?.includes("free_delivery") ||
+        error.message?.includes("free_cancellation"),
     )
   );
 }
@@ -79,7 +85,7 @@ function buildVehicleSelectClause(includeExtended: boolean): string {
   const vehicleCols = includeExtended
     ? `id, slug, title, make, model, year, seats, fuel, transmission, category,
        price_per_day_aud, offer_price_aud, weekly_rate_aud, monthly_rate_aud, daily_distance_limit_km,
-       extra_distance_fee_aud, instant_book, status, is_deleted, created_at`
+       extra_distance_fee_aud, instant_book, free_delivery, free_cancellation, no_hidden_fees, status, is_deleted, created_at`
     : `id, slug, title, make, model, year, seats, fuel, transmission, category,
        price_per_day_aud, weekly_rate_aud, monthly_rate_aud, daily_distance_limit_km,
        extra_distance_fee_aud, instant_book, status, created_at`;
@@ -134,9 +140,9 @@ function mapRawVehicleToCard(
     avgRating,
     reviewCount,
     features: (row.vehicle_features ?? []).map((f) => f.feature),
-    freeDelivery: false,
-    freeCancellation: false,
-    noHiddenFees: false,
+    freeDelivery: row.free_delivery === true,
+    freeCancellation: row.free_cancellation === true,
+    noHiddenFees: row.no_hidden_fees === true,
     superHost: computeSuperHost({ verified, avgRating, reviewCount }),
     featuredParagraph: `Experience exceptional performance and comfort with this ${row.year} ${row.make} ${row.model}. Featuring an efficient ${row.fuel.toLowerCase()} engine, smooth ${row.transmission.toLowerCase()} transmission, seating for ${row.seats}, and modern amenities, it offers a high-quality rental experience in ${row.branches.city}.`,
   } satisfies Vehicle;
