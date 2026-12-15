@@ -1,6 +1,6 @@
 "use client";
 
-import { useDeferredValue, useMemo, useState, useTransition } from "react";
+import { useDeferredValue, useEffect, useMemo, useRef, useState, useTransition } from "react";
 import Image from "next/image";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -18,6 +18,7 @@ import {
   MoreHorizontal,
   PauseCircle,
   Plus,
+  RefreshCw,
   Search,
   Trash2,
   XCircle,
@@ -83,7 +84,9 @@ export function AdminVendorFleetManager({
   const [busyVehicleId, setBusyVehicleId] = useState<string | null>(null);
   const [detailVehicle, setDetailVehicle] = useState<AdminFleetVehicle | null>(null);
   const [pendingDelete, setPendingDelete] = useState<AdminFleetVehicle | null>(null);
-  const [, startTransition] = useTransition();
+  const [isPending, startTransition] = useTransition();
+  const pendingPostSaveRefreshRef = useRef(false);
+  const postSaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const {
     entryMode,
@@ -103,6 +106,27 @@ export function AdminVendorFleetManager({
 
   const isFormOpen = createMode || Boolean(editVehicle);
   const hasBranches = branches.length > 0;
+
+  useEffect(() => {
+    if (!isFormOpen && pendingPostSaveRefreshRef.current) {
+      pendingPostSaveRefreshRef.current = false;
+      if (postSaveTimerRef.current) {
+        clearTimeout(postSaveTimerRef.current);
+        postSaveTimerRef.current = null;
+      }
+      startTransition(() => {
+        router.refresh();
+      });
+    }
+  }, [isFormOpen, router]);
+
+  useEffect(() => {
+    return () => {
+      if (postSaveTimerRef.current) {
+        clearTimeout(postSaveTimerRef.current);
+      }
+    };
+  }, []);
   const isAtLimit =
     !limitInfo.hasActiveSubscription ||
     (limitInfo.hasLimit && limitInfo.currentCount >= (limitInfo.limit ?? 0));
@@ -199,14 +223,25 @@ export function AdminVendorFleetManager({
       entryMode === "vendor" && selectedBranchId && savedBranchId && savedBranchId !== selectedBranchId
         ? basePath
         : afterSaveHref;
+    pendingPostSaveRefreshRef.current = true;
     startTransition(() => {
       if (typeof router.replace === "function") {
         router.replace(destination, { scroll: false });
       } else {
         router.push(destination);
       }
-      router.refresh();
     });
+    if (postSaveTimerRef.current) {
+      clearTimeout(postSaveTimerRef.current);
+    }
+    postSaveTimerRef.current = setTimeout(() => {
+      if (pendingPostSaveRefreshRef.current) {
+        pendingPostSaveRefreshRef.current = false;
+        startTransition(() => {
+          router.refresh();
+        });
+      }
+    }, 120);
   };
 
   return (
@@ -237,8 +272,20 @@ export function AdminVendorFleetManager({
 
           {!isFormOpen && (
             <div className="flex items-center gap-2">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={isPending}
+                onClick={() => startTransition(() => router.refresh())}
+                className="rounded-xl gap-1.5"
+                title="Refresh fleet list"
+              >
+                <RefreshCw className={`h-3.5 w-3.5 ${isPending ? "animate-spin" : ""}`} />
+                Refresh
+              </Button>
               {hasBranches ? (
-                <Link href={buildScopedHref({ action: "new", edit: null })}>
+                <Link href={buildScopedHref({ action: "new", edit: null })} prefetch={false}>
                   <Button className="bg-[#ea580c] hover:bg-[#d94e07] text-white rounded-xl gap-1.5">
                     <Plus className="h-4 w-4" />
                     Add Vehicle Listing
@@ -391,6 +438,7 @@ export function AdminVendorFleetManager({
           <div className="mt-3 flex flex-wrap gap-2">
             <Link
               href={buildScopedHref({ branchId: null, page: null })}
+              prefetch={false}
               className={`rounded-lg border px-3 py-1.5 text-xs font-semibold transition-colors ${
                 !selectedBranchId
                   ? "border-[#ea580c] bg-orange-50 text-[#c2410c]"
@@ -405,6 +453,7 @@ export function AdminVendorFleetManager({
                 <Link
                   key={branch.id}
                   href={buildScopedHref({ branchId: branch.id, page: null })}
+                  prefetch={false}
                   className={`rounded-lg border px-3 py-1.5 text-xs font-semibold transition-colors ${
                     active
                       ? "border-[#ea580c] bg-orange-50 text-[#c2410c]"
@@ -427,7 +476,7 @@ export function AdminVendorFleetManager({
               <p className="text-sm font-medium text-foreground">
                 Cannot add a vehicle because this vendor has no branches.
               </p>
-              <Link href={afterSaveHref}>
+              <Link href={afterSaveHref} prefetch={false}>
                 <Button variant="outline">Back to Fleet List</Button>
               </Link>
             </div>
@@ -581,6 +630,7 @@ export function AdminVendorFleetManager({
                           </Button>
                           <Link
                             href={buildScopedHref({ edit: vehicle.id, action: null })}
+                            prefetch={false}
                           >
                             <Button
                               type="button"

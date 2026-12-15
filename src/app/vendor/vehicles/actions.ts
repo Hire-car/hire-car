@@ -51,6 +51,7 @@ function revalidateVehicleMutationCaches(
   safeInvalidateTag("admin-listings");
   safeInvalidateTag("admin-vendors");
   safeInvalidateTag("admin-branches");
+  safeInvalidateTag(`admin-vendor-fleet-${organizationId}`);
   safeInvalidateTag("vehicles");
   safeInvalidateTag("public");
   safeInvalidateTag("featured");
@@ -60,10 +61,12 @@ function revalidateVehicleMutationCaches(
   revalidatePath("/vendor/dashboard");
   revalidatePath("/admin/listings");
   revalidatePath(`/admin/vendors/${organizationId}/listings`);
+  revalidatePath("/admin/vendors/[vendorId]/listings", "page");
   revalidatePath("/admin/vendors", "layout");
   for (const bId of new Set((branchIds ?? []).filter((v): v is string => Boolean(v)))) {
     revalidatePath(`/admin/branches/${bId}/vehicles`);
   }
+  revalidatePath("/admin/branches/[branchId]/vehicles", "page");
   revalidatePath("/admin/branches", "layout");
   revalidatePath("/search");
   revalidatePath("/");
