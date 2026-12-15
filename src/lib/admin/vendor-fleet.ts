@@ -179,13 +179,13 @@ async function resolveAdminVehicleImages(
       const approved = Boolean(img.approved);
       let url: string | null = null;
 
-      if (approved && supabaseUrl) {
+      if (approved && supabaseUrl && img.storage_path) {
         const cleanBase = supabaseUrl.replace(/\/+$/, "");
         const cleanPath = img.storage_path.replace(/^\/+/, "");
         url = `${cleanBase}/storage/v1/object/public/vehicle-images/${cleanPath}`;
       }
 
-      if (!url) {
+      if (!url && img.storage_path) {
         const primaryBucket = approved ? "vehicle-images" : "pending-vehicle-images";
         const { data } = await supabase.storage
           .from(primaryBucket)
@@ -202,14 +202,29 @@ async function resolveAdminVehicleImages(
       }
 
       return {
-        id: img.id ?? img.storage_path,
-        storage_path: img.storage_path,
+        id: img.id ?? img.storage_path ?? "",
+        storage_path: img.storage_path ?? "",
         alt_text: img.alt_text ?? "",
         sort_order: img.sort_order ?? 0,
         approved,
         url,
       };
     }),
+  );
+}
+
+const ALL_ADMIN_VISIBLE_VEHICLE_STATUSES = [
+  ...ACTIVE_VEHICLE_APPROVAL_STATUSES,
+  "draft",
+] as const;
+
+function isMissingEnumValueError(
+  error: { code?: string | null; message?: string | null } | null | undefined,
+): boolean {
+  if (!error) return false;
+  return (
+    error.code === "22P02" ||
+    Boolean(error.message?.includes("invalid input value for enum"))
   );
 }
 
@@ -221,10 +236,12 @@ function isMissingSchemaError(
     error.code === "42703" ||
     error.code === "PGRST204" ||
     error.code === "PGRST200" ||
+    isMissingEnumValueError(error) ||
     Boolean(
       error.message?.includes("suburb") ||
         error.message?.includes("is_deleted") ||
-        error.message?.includes("vehicle_images"),
+        error.message?.includes("vehicle_images") ||
+        error.message?.includes("vehicle_features"),
     )
   );
 }
@@ -350,10 +367,16 @@ export async function getAdminVendorFleetData(input: {
   const from = (page - 1) * pageSize;
   const to = from + pageSize - 1;
 
-  const buildVehicleListQuery = (withExtendedCols: boolean) => {
-    const selectCols = withExtendedCols
-      ? "*, branches(id, name, city, state, suburb, status), vehicle_images(id, storage_path, alt_text, approved, sort_order), vehicle_features(feature)"
-      : "*, branches(id, name, city, state, status), vehicle_images(id, storage_path, alt_text, approved, sort_order), vehicle_features(feature)";
+  const buildVehicleListQuery = (opts: {
+    withExtendedCols: boolean;
+    includeDraftStatus: boolean;
+    bareSelect?: boolean;
+  }) => {
+    const selectCols = opts.bareSelect
+      ? "*"
+      : opts.withExtendedCols
+        ? "*, branches(id, name, city, state, suburb, status), vehicle_images(id, storage_path, alt_text, approved, sort_order), vehicle_features(feature)"
+        : "*, branches(id, name, city, state, status), vehicle_images(id, storage_path, alt_text, approved, sort_order), vehicle_features(feature)";
 
     let q = supabase
       .from("vehicles")
@@ -364,13 +387,25 @@ export async function getAdminVendorFleetData(input: {
       q = q.eq("branch_id", selectedBranchId);
     }
 
-    return applyActiveVehicleFilter(q, { includeIsDeletedCheck: withExtendedCols })
-      .order("created_at", { ascending: false })
-      .range(from, to);
+    const statuses = opts.includeDraftStatus
+      ? ALL_ADMIN_VISIBLE_VEHICLE_STATUSES
+      : ACTIVE_VEHICLE_APPROVAL_STATUSES;
+
+    if (typeof q.in === "function") {
+      q = q.in("status", statuses);
+    } else if (typeof q.neq === "function") {
+      q = q.neq("status", "deleted");
+    }
+
+    if (opts.withExtendedCols && typeof q.or === "function") {
+      q = q.or("is_deleted.is.null,is_deleted.eq.false");
+    }
+
+    return q.order("created_at", { ascending: false }).range(from, to);
   };
 
   const buildStatusCountQuery = (
-    statusVal: (typeof ACTIVE_VEHICLE_APPROVAL_STATUSES)[number],
+    statusVal: (typeof ALL_ADMIN_VISIBLE_VEHICLE_STATUSES)[number],
     includeIsDeleted = true,
   ) => {
     let q = supabase
@@ -398,36 +433,63 @@ export async function getAdminVendorFleetData(input: {
     pendingCountRes,
     suspendedCountRes,
     rejectedCountRes,
+    draftCountRes,
   ] = await Promise.all([
     getVehicleLimitInfo(resolvedVendorId, selectedBranchId),
     organizationHasFeature(resolvedVendorId, "aiSeoContent"),
-    buildVehicleListQuery(true),
+    buildVehicleListQuery({ withExtendedCols: true, includeDraftStatus: true }),
     buildStatusCountQuery("approved", true),
     buildStatusCountQuery("pending", true),
     buildStatusCountQuery("suspended", true),
     buildStatusCountQuery("rejected", true),
+    buildStatusCountQuery("draft", true),
   ]);
 
-  let vehiclesData = vehiclesResPrimary.data as Array<Record<string, unknown>> | null;
-  let totalCount = vehiclesResPrimary.count ?? 0;
+  let vehiclesRes = vehiclesResPrimary;
+  if (vehiclesRes.error && isMissingEnumValueError(vehiclesRes.error)) {
+    vehiclesRes = (await buildVehicleListQuery({
+      withExtendedCols: true,
+      includeDraftStatus: false,
+    })) as unknown as typeof vehiclesRes;
+  }
 
-  if (vehiclesResPrimary.error && isMissingSchemaError(vehiclesResPrimary.error)) {
-    const legacy = await buildVehicleListQuery(false);
-    if (legacy.error) {
-      throw new Error(`Failed to fetch vendor vehicles: ${legacy.error.message}`);
+  if (vehiclesRes.error && isMissingSchemaError(vehiclesRes.error)) {
+    const keepDraft = !isMissingEnumValueError(vehiclesRes.error);
+    vehiclesRes = (await buildVehicleListQuery({
+      withExtendedCols: false,
+      includeDraftStatus: keepDraft,
+    })) as unknown as typeof vehiclesRes;
+
+    if (vehiclesRes.error && isMissingEnumValueError(vehiclesRes.error)) {
+      vehiclesRes = (await buildVehicleListQuery({
+        withExtendedCols: false,
+        includeDraftStatus: false,
+      })) as unknown as typeof vehiclesRes;
     }
-    vehiclesData = legacy.data as Array<Record<string, unknown>> | null;
-    totalCount = legacy.count ?? 0;
-  } else if (vehiclesResPrimary.error) {
+
+    if (vehiclesRes.error && isMissingSchemaError(vehiclesRes.error)) {
+      vehiclesRes = (await buildVehicleListQuery({
+        withExtendedCols: false,
+        includeDraftStatus: false,
+        bareSelect: true,
+      })) as unknown as typeof vehiclesRes;
+    }
+  }
+
+  if (vehiclesRes.error) {
     throw new Error(
-      `Failed to fetch vendor vehicles: ${vehiclesResPrimary.error.message}`,
+      `Failed to fetch vendor vehicles: ${vehiclesRes.error.message}`,
     );
   }
+
+  const vehiclesData = vehiclesRes.data as unknown as Array<Record<string, unknown>> | null;
+  const totalCount = vehiclesRes.count ?? 0;
 
   let approvedCount = approvedCountRes.count ?? 0;
   let pendingCount = pendingCountRes.count ?? 0;
   let suspendedCount = suspendedCountRes.count ?? 0;
   let rejectedCount = rejectedCountRes.count ?? 0;
+  let draftCount = draftCountRes.error ? 0 : (draftCountRes.count ?? 0);
 
   if (
     approvedCountRes.error ||
@@ -435,16 +497,18 @@ export async function getAdminVendorFleetData(input: {
     suspendedCountRes.error ||
     rejectedCountRes.error
   ) {
-    const [a2, p2, s2, r2] = await Promise.all([
+    const [a2, p2, s2, r2, d2] = await Promise.all([
       buildStatusCountQuery("approved", false),
       buildStatusCountQuery("pending", false),
       buildStatusCountQuery("suspended", false),
       buildStatusCountQuery("rejected", false),
+      buildStatusCountQuery("draft", false),
     ]);
     approvedCount = a2.count ?? 0;
     pendingCount = p2.count ?? 0;
     suspendedCount = s2.count ?? 0;
     rejectedCount = r2.count ?? 0;
+    draftCount = d2.error ? 0 : (d2.count ?? 0);
   }
 
   const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL ?? "";
@@ -541,27 +605,39 @@ async function mapRawVehicleRow(
 
     // If the target vehicle is on another page (but belongs to this vendor & optional locked branch), fetch it securely
     if (!editVehicle) {
-      let targetQuery = applyActiveVehicleFilter(
-        supabase
+      const runTargetQuery = (includeDraftStatus: boolean) => {
+        let q = supabase
           .from("vehicles")
           .select(
             "*, branches(id, name, city, state, suburb, status), vehicle_images(id, storage_path, alt_text, approved, sort_order), vehicle_features(feature)",
           )
-          .eq("id", input.editVehicleId)
-          .eq("organization_id", resolvedVendorId),
-        { includeIsDeletedCheck: true },
-      );
+          .eq("id", input.editVehicleId!)
+          .eq("organization_id", resolvedVendorId);
 
-      if (lockedBranch) {
-        targetQuery = targetQuery.eq("branch_id", lockedBranch.id);
+        if (lockedBranch) {
+          q = q.eq("branch_id", lockedBranch.id);
+        }
+
+        if (includeDraftStatus) {
+          return q
+            .in("status", ALL_ADMIN_VISIBLE_VEHICLE_STATUSES)
+            .or("is_deleted.is.null,is_deleted.eq.false")
+            .maybeSingle();
+        }
+
+        return applyActiveVehicleFilter(q, { includeIsDeletedCheck: true }).maybeSingle();
+      };
+
+      let targetRes = await runTargetQuery(true);
+      if (targetRes.error && isMissingEnumValueError(targetRes.error)) {
+        targetRes = (await runTargetQuery(false)) as unknown as typeof targetRes;
       }
 
-      const { data: targetRaw } = await targetQuery.maybeSingle();
-      if (targetRaw) {
+      if (targetRes.data) {
         editVehicle = await mapRawVehicleRow(
           supabase,
           supabaseUrl,
-          targetRaw as Record<string, unknown>,
+          targetRes.data as Record<string, unknown>,
         );
       }
     }
@@ -583,7 +659,10 @@ async function mapRawVehicleRow(
     limitInfo,
     canUseAi,
     counts: {
-      total: approvedCount + pendingCount + suspendedCount + rejectedCount,
+      total: Math.max(
+        approvedCount + pendingCount + suspendedCount + rejectedCount + draftCount,
+        totalCount,
+      ),
       approved: approvedCount,
       pending: pendingCount,
       suspended: suspendedCount,

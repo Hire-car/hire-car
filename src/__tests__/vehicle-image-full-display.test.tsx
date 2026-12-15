@@ -1,8 +1,8 @@
 /**
  * @vitest-environment jsdom
  */
-import { describe, it, expect } from "vitest";
-import { render } from "@testing-library/react";
+import { describe, it, expect, afterEach, afterAll } from "vitest";
+import { render, cleanup } from "@testing-library/react";
 import fs from "fs";
 import path from "path";
 import { VehicleCard } from "@/components/vehicle-card";
@@ -34,46 +34,71 @@ const mockVehicle: Vehicle = {
 };
 
 describe("Global Vehicle Image System — Full-Image Display & Regression Protection", () => {
+  afterEach(() => {
+    cleanup();
+  });
+
+  afterAll(async () => {
+    cleanup();
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  });
+
   describe("1. VehicleCard Shared Display Policy", () => {
     it("renders vehicle hero image with object-contain and never object-cover", () => {
-      const { container } = render(<VehicleCard vehicle={mockVehicle} />);
-      const img = container.querySelector("img[alt='2022 Toyota Hiace Commuter 12-Seater']");
-      expect(img).not.toBeNull();
-      const className = img?.getAttribute("class") || "";
+      const { container, unmount } = render(<VehicleCard vehicle={mockVehicle} />);
+      try {
+        const img = container.querySelector("img[alt='2022 Toyota Hiace Commuter 12-Seater']");
+        expect(img).not.toBeNull();
+        const className = img?.getAttribute("class") || "";
 
-      // MUST use object-contain to display full photograph
-      expect(className).toContain("object-contain");
-      // MUST NOT use object-cover which crops portrait/square vehicle images
-      expect(className).not.toContain("object-cover");
-      // MUST NOT use hover zoom on the image that causes clipping
-      expect(className).not.toContain("group-hover:scale");
+        // MUST use object-contain to display full photograph
+        expect(className).toContain("object-contain");
+        // MUST NOT use object-cover which crops portrait/square vehicle images
+        expect(className).not.toContain("object-cover");
+        // MUST NOT use hover zoom on the image that causes clipping
+        expect(className).not.toContain("group-hover:scale");
+      } finally {
+        unmount();
+      }
     });
 
     it("renders compact vehicle card variant with object-contain and never object-cover", () => {
-      const { container } = render(<VehicleCard vehicle={mockVehicle} variant="compact" />);
-      const img = container.querySelector("img[alt='2022 Toyota Hiace Commuter 12-Seater']");
-      expect(img).not.toBeNull();
-      const className = img?.getAttribute("class") || "";
+      const { container, unmount } = render(<VehicleCard vehicle={mockVehicle} variant="compact" />);
+      try {
+        const img = container.querySelector("img[alt='2022 Toyota Hiace Commuter 12-Seater']");
+        expect(img).not.toBeNull();
+        const className = img?.getAttribute("class") || "";
 
-      expect(className).toContain("object-contain");
-      expect(className).not.toContain("object-cover");
-      expect(className).not.toContain("group-hover:scale");
+        expect(className).toContain("object-contain");
+        expect(className).not.toContain("object-cover");
+        expect(className).not.toContain("group-hover:scale");
+      } finally {
+        unmount();
+      }
     });
 
     it("renders clean white product card containment container behind contained vehicle image", () => {
-      const { container } = render(<VehicleCard vehicle={mockVehicle} />);
-      const innerBox = container.querySelector(".bg-white.overflow-hidden");
-      expect(innerBox).not.toBeNull();
-      const img = container.querySelector("img[alt='2022 Toyota Hiace Commuter 12-Seater']");
-      expect(img?.getAttribute("class")).toContain("object-contain");
+      const { container, unmount } = render(<VehicleCard vehicle={mockVehicle} />);
+      try {
+        const innerBox = container.querySelector(".bg-white.overflow-hidden");
+        expect(innerBox).not.toBeNull();
+        const img = container.querySelector("img[alt='2022 Toyota Hiace Commuter 12-Seater']");
+        expect(img?.getAttribute("class")).toContain("object-contain");
+      } finally {
+        unmount();
+      }
     });
 
     it("renders favourite heart button without interfering with vehicle photo containment", () => {
-      const { container } = render(<VehicleCard vehicle={mockVehicle} />);
-      const heartBtn = container.querySelector("button[aria-label='Save vehicle']");
-      expect(heartBtn).not.toBeNull();
-      const img = container.querySelector("img[alt='2022 Toyota Hiace Commuter 12-Seater']");
-      expect(img?.getAttribute("class")).toContain("object-contain");
+      const { container, unmount } = render(<VehicleCard vehicle={mockVehicle} />);
+      try {
+        const heartBtn = container.querySelector("button[aria-label='Save vehicle']");
+        expect(heartBtn).not.toBeNull();
+        const img = container.querySelector("img[alt='2022 Toyota Hiace Commuter 12-Seater']");
+        expect(img?.getAttribute("class")).toContain("object-contain");
+      } finally {
+        unmount();
+      }
     });
   });
 
@@ -97,25 +122,33 @@ describe("Global Vehicle Image System — Full-Image Display & Regression Protec
     ];
 
     it("renders main gallery image with object-contain and never object-cover", () => {
-      const { container } = render(<ImageGallery images={galleryImages} vehicleId={mockVehicle.id} />);
-      const mainImg = container.querySelector("img[alt='Toyota Hiace Front View (Portrait 3:4)']");
-      expect(mainImg).not.toBeNull();
-      const className = mainImg?.getAttribute("class") || "";
+      const { container, unmount } = render(<ImageGallery images={galleryImages} vehicleId={mockVehicle.id} />);
+      try {
+        const mainImg = container.querySelector("img[alt='Toyota Hiace Front View (Portrait 3:4)']");
+        expect(mainImg).not.toBeNull();
+        const className = mainImg?.getAttribute("class") || "";
 
-      expect(className).toContain("object-contain");
-      expect(className).not.toContain("object-cover");
+        expect(className).toContain("object-contain");
+        expect(className).not.toContain("object-cover");
+      } finally {
+        unmount();
+      }
     });
 
     it("renders thumbnail images with object-contain to avoid cropping in thumbnail strip", () => {
-      const { container } = render(<ImageGallery images={galleryImages} vehicleId={mockVehicle.id} />);
-      const thumbnails = container.querySelectorAll(".hidden.md\\:flex button img");
-      expect(thumbnails.length).toBe(galleryImages.length);
+      const { container, unmount } = render(<ImageGallery images={galleryImages} vehicleId={mockVehicle.id} />);
+      try {
+        const thumbnails = container.querySelectorAll(".hidden.md\\:flex button img");
+        expect(thumbnails.length).toBe(galleryImages.length);
 
-      thumbnails.forEach((thumb) => {
-        const className = thumb.getAttribute("class") || "";
-        expect(className).toContain("object-contain");
-        expect(className).not.toContain("object-cover");
-      });
+        thumbnails.forEach((thumb) => {
+          const className = thumb.getAttribute("class") || "";
+          expect(className).toContain("object-contain");
+          expect(className).not.toContain("object-cover");
+        });
+      } finally {
+        unmount();
+      }
     });
   });
 
@@ -208,25 +241,33 @@ describe("Global Vehicle Image System — Full-Image Display & Regression Protec
     orientations.forEach(({ name, url }) => {
       it(`VehicleCard displays ${name} photograph with full image containment`, () => {
         const testVehicle = { ...mockVehicle, id: `test-${name}`, imageUrl: url };
-        const { container } = render(<VehicleCard vehicle={testVehicle} />);
-        const img = container.querySelector(`img[alt='${testVehicle.title}']`);
-        expect(img).not.toBeNull();
-        const className = img?.getAttribute("class") || "";
+        const { container, unmount } = render(<VehicleCard vehicle={testVehicle} />);
+        try {
+          const img = container.querySelector(`img[alt='${testVehicle.title}']`);
+          expect(img).not.toBeNull();
+          const className = img?.getAttribute("class") || "";
 
-        expect(className).toContain("object-contain");
-        expect(className).not.toContain("object-cover");
+          expect(className).toContain("object-contain");
+          expect(className).not.toContain("object-cover");
+        } finally {
+          unmount();
+        }
       });
     });
   });
 
   describe("5. List Variant Full-Image Containment Check", () => {
     it("list variant renders vehicle image with object-contain and never object-cover", () => {
-      const { container } = render(<VehicleCard vehicle={mockVehicle} variant="list" />);
-      const img = container.querySelector("img[alt='2022 Toyota Hiace Commuter 12-Seater']");
-      expect(img).not.toBeNull();
-      const className = img?.getAttribute("class") || "";
-      expect(className).toContain("object-contain");
-      expect(className).not.toContain("object-cover");
+      const { container, unmount } = render(<VehicleCard vehicle={mockVehicle} variant="list" />);
+      try {
+        const img = container.querySelector("img[alt='2022 Toyota Hiace Commuter 12-Seater']");
+        expect(img).not.toBeNull();
+        const className = img?.getAttribute("class") || "";
+        expect(className).toContain("object-contain");
+        expect(className).not.toContain("object-cover");
+      } finally {
+        unmount();
+      }
     });
   });
 

@@ -954,4 +954,151 @@ describe("Super Admin Vendor-Based Vehicle Listing Management", () => {
     await expect(uploadTempVehicleImage(uploadFd)).rejects.toThrow(/permission/i);
     expect(dbState.vehicle_images).toHaveLength(1);
   });
+
+  it("Test Existing Fleet Visibility: surfaces draft, pending, approved, and suspended vendor vehicles in both vendor and branch views while excluding soft-deleted rows", async () => {
+    const VEH_DRAFT = "33333333-3333-4000-8000-000000000004";
+    const VEH_DELETED = "33333333-3333-4000-8000-000000000005";
+
+    dbState.vehicles.push(
+      {
+        id: VEH_DRAFT,
+        organization_id: ORG_A,
+        branch_id: BRANCH_A1,
+        slug: "2024-mazda-cx5-draft",
+        title: "2024 Mazda CX-5 Draft",
+        make: "Mazda",
+        model: "CX-5",
+        year: 2024,
+        seats: 5,
+        fuel: "Petrol",
+        transmission: "Automatic",
+        category: "SUV",
+        price_per_day_aud: 98,
+        status: "draft",
+        is_deleted: false,
+        created_at: "2026-11-05T00:00:00Z",
+        updated_at: "2026-11-05T00:00:00Z",
+      },
+      {
+        id: VEH_DELETED,
+        organization_id: ORG_A,
+        branch_id: BRANCH_A1,
+        slug: "2022-honda-civic-deleted",
+        title: "2022 Honda Civic Deleted",
+        make: "Honda",
+        model: "Civic",
+        year: 2022,
+        seats: 5,
+        fuel: "Petrol",
+        transmission: "Automatic",
+        category: "Sedan",
+        price_per_day_aud: 65,
+        status: "deleted",
+        is_deleted: true,
+        created_at: "2026-11-06T00:00:00Z",
+        updated_at: "2026-11-06T00:00:00Z",
+      },
+    );
+
+    const { getAdminVendorFleetData } = await import("@/lib/admin/vendor-fleet");
+
+    const vendorFleet = (await getAdminVendorFleetData({
+      vendorId: ORG_A,
+    })) as AdminVendorFleetData;
+    expect(vendorFleet.vehicles.map((v) => v.id)).toContain(VEH_A1);
+    expect(vendorFleet.vehicles.map((v) => v.id)).toContain(VEH_A2);
+    expect(vendorFleet.vehicles.map((v) => v.id)).toContain(VEH_DRAFT);
+    expect(vendorFleet.vehicles.map((v) => v.id)).not.toContain(VEH_DELETED);
+    expect(vendorFleet.counts.total).toBe(3);
+
+    const branchFleet = (await getAdminVendorFleetData({
+      branchId: BRANCH_A1,
+    })) as AdminVendorFleetData;
+    expect(branchFleet.vehicles.map((v) => v.id)).toContain(VEH_A1);
+    expect(branchFleet.vehicles.map((v) => v.id)).toContain(VEH_DRAFT);
+    expect(branchFleet.vehicles.map((v) => v.id)).not.toContain(VEH_A2);
+    expect(branchFleet.vehicles.map((v) => v.id)).not.toContain(VEH_DELETED);
+
+    render(
+      <AdminVendorFleetManager
+        data={branchFleet}
+        basePath={`/admin/branches/${BRANCH_A1}/vehicles`}
+        createMode={false}
+      />,
+    );
+    expect(screen.getByText("2024 Kia Carnival")).toBeTruthy();
+    expect(screen.getByText("2024 Mazda CX-5 Draft")).toBeTruthy();
+    expect(screen.queryByText("2022 Honda Civic Deleted")).toBeNull();
+
+    // Manual Refresh fallback button triggers router.refresh()
+    fireEvent.click(screen.getByRole("button", { name: /^Refresh$/i }));
+    expect(refreshMock).toHaveBeenCalled();
+  });
+
+  it("Test Auto-Refresh Sequencing: revalidates concrete and dynamic routes, closes createMode via router.replace, and triggers post-navigation router.refresh()", async () => {
+    const { getAdminVendorFleetData } = await import("@/lib/admin/vendor-fleet");
+
+    const initialData = (await getAdminVendorFleetData({
+      vendorId: ORG_A,
+    })) as AdminVendorFleetData;
+
+    const { rerender } = render(
+      <AdminVendorFleetManager
+        data={initialData}
+        basePath={`/admin/vendors/${ORG_A}/listings`}
+        createMode={true}
+      />,
+    );
+
+    fireEvent.change(screen.getByLabelText("Branch Location"), {
+      target: { value: BRANCH_A1 },
+    });
+    fireEvent.change(screen.getByPlaceholderText("e.g., 2023 Toyota Camry Hybrid"), {
+      target: { value: "2025 Honda Accord Auto" },
+    });
+    fireEvent.change(screen.getByPlaceholderText("e.g., Toyota"), {
+      target: { value: "Honda" },
+    });
+    fireEvent.change(screen.getByPlaceholderText("e.g., Camry"), {
+      target: { value: "Accord" },
+    });
+    fireEvent.change(screen.getByLabelText("Year"), { target: { value: "2025" } });
+    fireEvent.change(screen.getByPlaceholderText("75"), { target: { value: "115" } });
+
+    const formEl = document.getElementById("vehicle-form") as HTMLFormElement;
+    fireEvent.submit(formEl);
+
+    await waitFor(() => {
+      expect(replaceMock).toHaveBeenCalledWith(`/admin/vendors/${ORG_A}/listings`, {
+        scroll: false,
+      });
+      expect(revalidatePathMock).toHaveBeenCalledWith(
+        `/admin/vendors/${ORG_A}/listings`,
+      );
+      expect(revalidatePathMock).toHaveBeenCalledWith(
+        "/admin/vendors/[vendorId]/listings",
+        "page",
+      );
+      expect(revalidatePathMock).toHaveBeenCalledWith(
+        "/admin/branches/[branchId]/vehicles",
+        "page",
+      );
+    });
+
+    const refreshedData = (await getAdminVendorFleetData({
+      vendorId: ORG_A,
+    })) as AdminVendorFleetData;
+    rerender(
+      <AdminVendorFleetManager
+        data={refreshedData}
+        basePath={`/admin/vendors/${ORG_A}/listings`}
+        createMode={false}
+      />,
+    );
+
+    await waitFor(() => {
+      expect(refreshMock).toHaveBeenCalled();
+      expect(screen.getByText("2025 Honda Accord Auto")).toBeTruthy();
+    });
+  });
 });
