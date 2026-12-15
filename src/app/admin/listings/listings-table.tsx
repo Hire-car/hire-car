@@ -1,8 +1,8 @@
 "use client";
 
-/* eslint-disable @next/next/no-img-element */
 import { useState, useMemo, useTransition } from "react";
 import Link from "next/link";
+import { VehicleImage } from "@/components/vehicle-image";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
 import {
@@ -184,12 +184,14 @@ export function AdminListingsTable({ data, statusFilter }: AdminListingsTablePro
                     className="hover:bg-muted/20 transition-colors"
                   >
                     <td className="px-4 py-3">
-                      <div className="h-14 w-24 rounded-lg border border-border bg-white overflow-hidden flex items-center justify-center p-1">
-                        <img
+                      <div className="relative h-14 w-24 rounded-lg border border-border bg-white overflow-hidden flex items-center justify-center">
+                        <VehicleImage
                           src={row.image_url}
                           alt={row.title}
-                          className="h-full w-full object-contain object-center"
-                          loading="lazy"
+                          fill
+                          unoptimized
+                          sizes="96px"
+                          className="object-contain object-center p-1"
                         />
                       </div>
                     </td>

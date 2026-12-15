@@ -1,5 +1,5 @@
 import Link from "next/link";
-import Image from "next/image";
+import { VehicleImage } from "@/components/vehicle-image";
 import { redirect } from "next/navigation";
 import { resolveVehicleImage } from "@/lib/image-utils";
 import { requireUser } from "@/lib/security/auth";
@@ -221,7 +221,7 @@ async function VehiclesContent({ searchParams }: VehiclesPageProps) {
                 <div key={vehicle.id} className="p-6 flex flex-col gap-5 sm:flex-row sm:items-start sm:justify-between hover:bg-slate-50 transition-colors group">
                   <div className="flex flex-1 gap-4 items-start">
                     <div className="relative h-16 w-24 shrink-0 overflow-hidden rounded-lg border border-slate-200 bg-white flex items-center justify-center">
-                      <Image
+                      <VehicleImage
                         src={thumbUrl}
                         alt={vehicle.title}
                         fill

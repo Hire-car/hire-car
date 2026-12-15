@@ -1,10 +1,10 @@
 "use client";
 
 import { useDeferredValue, useEffect, useMemo, useRef, useState, useTransition } from "react";
-import Image from "next/image";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
+import { VehicleImage } from "@/components/vehicle-image";
 import {
   ArrowLeft,
   Building2,
@@ -574,13 +574,13 @@ export function AdminVendorFleetManager({
                       <td className="px-4 py-3">
                         <div className="flex items-center gap-3">
                           <div className="relative h-12 w-16 shrink-0 overflow-hidden rounded-lg border border-border bg-white">
-                            <Image
+                            <VehicleImage
                               src={vehicle.thumbnailUrl}
                               alt={vehicle.title}
                               fill
                               unoptimized
                               sizes="64px"
-                              className="object-contain p-0.5"
+                              className="object-contain object-center p-0.5"
                             />
                           </div>
                           <div className="min-w-0">
@@ -766,13 +766,13 @@ export function AdminVendorFleetManager({
                           className="relative aspect-[4/3] overflow-hidden rounded-lg border border-border bg-white"
                         >
                           {img.url ? (
-                            <Image
+                            <VehicleImage
                               src={img.url}
                               alt={img.alt_text || detailVehicle.title}
                               fill
                               unoptimized
                               sizes="(max-width: 640px) 50vw, 220px"
-                              className="object-contain p-1"
+                              className="object-contain object-center p-1"
                             />
                           ) : (
                             <div className="flex h-full items-center justify-center text-xs text-muted-foreground">

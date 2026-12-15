@@ -6,8 +6,10 @@ import { render, cleanup } from "@testing-library/react";
 import fs from "fs";
 import path from "path";
 import { VehicleCard } from "@/components/vehicle-card";
+import { VehicleImage, sanitizeVehicleImageClassName } from "@/components/vehicle-image";
 import { ImageGallery } from "@/components/image-gallery";
 import customImageLoader from "@/lib/image-loader";
+import { buildStorageUrl, normalizeVehicleImageUrl } from "@/lib/image-utils";
 import type { Vehicle } from "@/lib/types";
 
 // Base vehicle fixture
@@ -225,6 +227,44 @@ describe("Global Vehicle Image System — Full-Image Display & Regression Protec
       const transformed = customImageLoader({ src: unsplashUrl, width: 1080 });
       expect(transformed).toContain("w=1080");
       expect(transformed).toContain("auto=format%2Ccompress");
+      expect(transformed).toContain("fit=max");
+      expect(transformed).not.toContain("fit=crop");
+    });
+
+    it("normalizes pre-transformed Supabase render URLs safely when transformations are disabled or enabled", () => {
+      const staleRenderUrl =
+        "https://xyzcompany.supabase.co/storage/v1/render/image/public/vehicle-images/org-123/sedan.jpg?width=400&height=250&resize=cover";
+      const prev = process.env.NEXT_PUBLIC_SUPABASE_IMAGE_TRANSFORMATIONS;
+      try {
+        delete process.env.NEXT_PUBLIC_SUPABASE_IMAGE_TRANSFORMATIONS;
+        const freeTierNormalized = customImageLoader({ src: staleRenderUrl, width: 800 });
+        expect(freeTierNormalized).toBe(
+          "https://xyzcompany.supabase.co/storage/v1/object/public/vehicle-images/org-123/sedan.jpg",
+        );
+
+        process.env.NEXT_PUBLIC_SUPABASE_IMAGE_TRANSFORMATIONS = "true";
+        const proNormalized = customImageLoader({ src: staleRenderUrl, width: 800, quality: 80 });
+        expect(proNormalized).toContain("/storage/v1/render/image/public/vehicle-images/org-123/sedan.jpg");
+        expect(proNormalized).toContain("width=800");
+        expect(proNormalized).toContain("resize=contain");
+        expect(proNormalized).toContain("quality=80");
+        expect(proNormalized).not.toContain("resize=cover");
+      } finally {
+        if (prev === undefined) {
+          delete process.env.NEXT_PUBLIC_SUPABASE_IMAGE_TRANSFORMATIONS;
+        } else {
+          process.env.NEXT_PUBLIC_SUPABASE_IMAGE_TRANSFORMATIONS = prev;
+        }
+      }
+    });
+
+    it("replaces non-contain resize/fit query parameters on generic external image URLs", () => {
+      const cdnUrl = "https://cdn.example.com/cars/camry.jpg?resize=cover&fit=cover";
+      const transformed = customImageLoader({ src: cdnUrl, width: 640 });
+      expect(transformed).toContain("resize=contain");
+      expect(transformed).toContain("fit=contain");
+      expect(transformed).toContain("w=640");
+      expect(transformed).not.toContain("resize=cover");
     });
   });
 
@@ -320,6 +360,82 @@ describe("Global Vehicle Image System — Full-Image Display & Regression Protec
       
       expect(formSource).toContain('className="object-contain p-1"');
       expect(formSource).not.toContain('className="object-cover');
+    });
+
+    it("enforces unified VehicleImage containment across admin and vendor fleet surfaces while preserving LocationCard cover crop", () => {
+      const sanitized = sanitizeVehicleImageClassName("object-cover group-hover:scale-105 p-2");
+      expect(sanitized).toContain("object-contain");
+      expect(sanitized).toContain("object-center");
+      expect(sanitized).toContain("p-2");
+      expect(sanitized).not.toContain("object-cover");
+      expect(sanitized).not.toContain("group-hover:scale-105");
+
+      const { container, unmount } = render(
+        <VehicleImage
+          src="https://xyzcompany.supabase.co/storage/v1/object/public/vehicle-images/org-123/sedan.jpg"
+          alt="2024 Toyota Camry"
+          fill
+          className="object-cover p-1"
+        />,
+      );
+      try {
+        const renderedImg = container.querySelector("img[alt='2024 Toyota Camry']");
+        expect(renderedImg?.getAttribute("class")).toContain("object-contain");
+        expect(renderedImg?.getAttribute("class")).toContain("object-center");
+        expect(renderedImg?.getAttribute("class")).not.toContain("object-cover");
+      } finally {
+        unmount();
+      }
+
+      // Compact variant aligns with unified aspect-[16/10] card framing
+      const compactRender = render(<VehicleCard vehicle={mockVehicle} variant="compact" />);
+      try {
+        expect(compactRender.container.querySelector(".aspect-\\[16\\/10\\]")).not.toBeNull();
+      } finally {
+        compactRender.unmount();
+      }
+
+      // normalizeVehicleImageUrl & buildStorageUrl sanitize stale render URLs and empty paths
+      expect(
+        normalizeVehicleImageUrl(
+          "https://xyzcompany.supabase.co/storage/v1/render/image/public/vehicle-images/org-1/a.jpg?resize=cover",
+        ),
+      ).toBe("https://xyzcompany.supabase.co/storage/v1/object/public/vehicle-images/org-1/a.jpg");
+      expect(
+        buildStorageUrl("https://xyzcompany.supabase.co", {
+          storage_path: "",
+          approved: true,
+          sort_order: 0,
+        }),
+      ).toBe("/vehicle-placeholder.jpg");
+
+      // Admin listings table, admin vendor fleet manager, and vendor vehicles page use VehicleImage + bg-white
+      const adminFiles = [
+        "src/app/admin/listings/listings-table.tsx",
+        "src/components/admin/vendor-fleet-manager.tsx",
+        "src/app/vendor/vehicles/page.tsx",
+      ];
+      adminFiles.forEach((relPath) => {
+        const src = fs.readFileSync(path.join(rootDir, relPath), "utf-8");
+        expect(src).toContain("<VehicleImage");
+        expect(src).toContain("bg-white");
+        expect(src).not.toContain("object-cover");
+      });
+
+      // Intentionally cropped non-vehicle LocationCard preserves object-cover
+      const locationCardSrc = fs.readFileSync(
+        path.join(rootDir, "src/components/location-card.tsx"),
+        "utf-8",
+      );
+      expect(locationCardSrc).toContain("object-cover");
+
+      // Typesense search adapter uses buildStorageUrl + imageCount fallback >= 1
+      const typesenseSrc = fs.readFileSync(
+        path.join(rootDir, "src/lib/search/typesense.ts"),
+        "utf-8",
+      );
+      expect(typesenseSrc).toContain("buildStorageUrl(supabaseUrl, bestImage)");
+      expect(typesenseSrc).toContain("imageCount: (doc.image_count as number) || 1");
     });
   });
 });
