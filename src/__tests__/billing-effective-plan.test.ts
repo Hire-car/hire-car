@@ -476,4 +476,61 @@ describe("Effective Plan Resolver, Admin Dual-Write, Backfill & Vendor Billing S
     expect(sql).toContain("CREATE OR REPLACE FUNCTION public.admin_assign_branch_plan");
     expect(sql).toContain("app_private.is_owner_or_super_admin()");
   });
+
+  it("7. VendorBillingPage highlights '10 leads / month' (orange) for Growth and '25 leads / month' (blue) for Pro, with zero 'leads' copy on Starter", async () => {
+    mockState.orgSubscriptions.set(ORG_ID, {
+      id: "sub-starter",
+      organization_id: ORG_ID,
+      plan_code: "starter",
+      status: "active",
+      payment_source: "manual_offline",
+    });
+
+    const starterEl = await VendorBillingPage({
+      searchParams: Promise.resolve({}),
+    });
+    const starterHtml = renderToStaticMarkup(starterEl);
+
+    const starterCardStart = starterHtml.indexOf('data-testid="billing-plan-card-starter"');
+    const growthCardStart = starterHtml.indexOf('data-testid="billing-plan-card-growth"');
+    const proCardStart = starterHtml.indexOf('data-testid="billing-plan-card-pro"');
+    expect(starterCardStart).toBeGreaterThan(-1);
+    expect(growthCardStart).toBeGreaterThan(starterCardStart);
+    expect(proCardStart).toBeGreaterThan(growthCardStart);
+
+    const starterCardHtml = starterHtml.slice(starterCardStart, growthCardStart);
+    expect(starterCardHtml).not.toMatch(/\bleads\b/i);
+    expect(starterHtml).not.toContain("billing-current-leads-starter");
+    expect(starterHtml).not.toContain("billing-plan-leads-starter");
+
+    const currentIncludesStart = starterHtml.indexOf('data-testid="billing-current-plan-includes"');
+    const currentIncludesEnd = starterHtml.indexOf("Total vehicles listed");
+    expect(starterHtml.slice(currentIncludesStart, currentIncludesEnd)).not.toMatch(/\bleads\b/i);
+
+    expect(starterHtml).toContain("billing-plan-leads-growth");
+    expect(starterHtml).toContain("10 leads / month");
+    expect(starterHtml).toContain("bg-orange-50");
+    expect(starterHtml).toContain("text-orange-700");
+
+    expect(starterHtml).toContain("billing-plan-leads-pro");
+    expect(starterHtml).toContain("25 leads / month");
+    expect(starterHtml).toContain("bg-blue-50");
+    expect(starterHtml).toContain("text-blue-700");
+
+    // Current Plan view also shows the highlighted monthly leads allowance when Growth or Pro is active
+    mockState.orgSubscriptions.set(ORG_ID, {
+      id: "sub-pro",
+      organization_id: ORG_ID,
+      plan_code: "pro",
+      status: "active",
+      payment_source: "manual_offline",
+    });
+
+    const proEl = await VendorBillingPage({
+      searchParams: Promise.resolve({}),
+    });
+    const proHtml = renderToStaticMarkup(proEl);
+    expect(proHtml).toContain("billing-current-leads-pro");
+    expect(proHtml).toContain("25 leads / month");
+  });
 });

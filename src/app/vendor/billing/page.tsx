@@ -14,7 +14,7 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import {
   CheckCircle, Clock, AlertTriangle, Zap,
   ArrowRight, Building2, Package, TrendingUp, Shield,
-  FileText, Download
+  FileText, Download, Sparkles, Star
 } from "lucide-react";
 import { PortalForm, CheckoutForm } from "./_components/billing-forms";
 
@@ -28,15 +28,17 @@ const PLANS = [
     name: "Starter",
     price: { monthly: 20, annual: 216 },
     vehicles: 5,
+    leadsPerMonth: 0,
     color: "border-slate-200",
     badge: null,
-    features: ["5 vehicle listings", "Vendor profile page", "Inquiry form leads", "Email lead notifications", "Email support"],
+    features: ["5 vehicle listings", "1 branch", "Vendor profile page", "Email lead notifications", "Email support"],
   },
   {
     code: "growth",
     name: "Growth",
     price: { monthly: 49, annual: 529 },
     vehicles: 20,
+    leadsPerMonth: 10,
     color: "border-amber-400",
     badge: "Most Popular",
     features: ["20 vehicle listings", "WhatsApp click button", "Phone click tracking", "Analytics dashboard", "Priority email + Phone support"],
@@ -46,11 +48,58 @@ const PLANS = [
     name: "Pro",
     price: { monthly: 99, annual: 1069 },
     vehicles: 50,
+    leadsPerMonth: 25,
     color: "border-slate-200",
     badge: null,
     features: ["50 vehicle listings", "All Growth features", "Featured placement", "AI SEO content", "Dedicated Phone, Priority Email, Account Manager, Same-Day Response"],
   },
 ] as const;
+
+function PlanLeadsHighlight({
+  planCode,
+  leadsPerMonth,
+  asListItem = false,
+}: {
+  planCode: string;
+  leadsPerMonth: number;
+  asListItem?: boolean;
+}) {
+  if (leadsPerMonth <= 0) return null;
+
+  const isPro = planCode === "pro";
+  const classes = `flex items-center gap-2 rounded-lg border px-2.5 py-1.5 text-sm font-bold ${
+    isPro
+      ? "border-blue-200/80 bg-blue-50 text-blue-700"
+      : "border-orange-200/80 bg-orange-50 text-orange-700"
+  }`;
+
+  const content = (
+    <>
+      <span
+        className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full ${
+          isPro ? "bg-blue-100 text-blue-600" : "bg-orange-100 text-orange-600"
+        }`}
+      >
+        {isPro ? (
+          <Star className="h-3 w-3 fill-current" />
+        ) : (
+          <Sparkles className="h-3 w-3" />
+        )}
+      </span>
+      {leadsPerMonth} leads / month
+    </>
+  );
+
+  return asListItem ? (
+    <li data-testid={`billing-plan-leads-${planCode}`} className={classes}>
+      {content}
+    </li>
+  ) : (
+    <div data-testid={`billing-current-leads-${planCode}`} className={classes}>
+      {content}
+    </div>
+  );
+}
 
 const STATUS_CONFIG = {
   active: { label: "Active", icon: CheckCircle, cls: "bg-emerald-100 text-emerald-700 border-emerald-200" },
@@ -350,19 +399,31 @@ export default async function VendorBillingPage(props: {
               )}
 
               {/* Features */}
-              {effectivePlan.planCode && (
-                <div className="pt-4 border-t border-slate-100">
-                  <p className="text-xs font-semibold uppercase tracking-widest text-slate-400 mb-3">Plan Includes</p>
-                  <div className="grid grid-cols-2 gap-2">
-                    {(PLANS.find(p => p.code === effectivePlan.planCode)?.features ?? []).map((feature) => (
-                      <div key={feature} className="flex items-center gap-2 text-sm text-slate-600">
-                        <span className="flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-emerald-100 text-xs text-emerald-600">✓</span>
-                        {feature}
-                      </div>
-                    ))}
+              {effectivePlan.planCode && (() => {
+                const activePlanConfig = PLANS.find((p) => p.code === effectivePlan.planCode);
+                if (!activePlanConfig) return null;
+                return (
+                  <div data-testid="billing-current-plan-includes" className="pt-4 border-t border-slate-100">
+                    <p className="text-xs font-semibold uppercase tracking-widest text-slate-400 mb-3">Plan Includes</p>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                      {activePlanConfig.leadsPerMonth > 0 && (
+                        <div className="sm:col-span-2">
+                          <PlanLeadsHighlight
+                            planCode={activePlanConfig.code}
+                            leadsPerMonth={activePlanConfig.leadsPerMonth}
+                          />
+                        </div>
+                      )}
+                      {activePlanConfig.features.map((feature) => (
+                        <div key={feature} className="flex items-center gap-2 text-sm text-slate-600">
+                          <span className="flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-emerald-100 text-xs text-emerald-600">✓</span>
+                          {feature}
+                        </div>
+                      ))}
+                    </div>
                   </div>
-                </div>
-              )}
+                );
+              })()}
             </div>
           ) : (
             <div className="rounded-xl bg-amber-50 border border-amber-200 p-5">
@@ -438,6 +499,7 @@ export default async function VendorBillingPage(props: {
             return (
               <div
                 key={p.code}
+                data-testid={`billing-plan-card-${p.code}`}
                 className={`relative rounded-2xl border-2 p-6 transition-all ${
                   isCurrent
                     ? "border-slate-950 bg-slate-950 text-white"
@@ -475,6 +537,11 @@ export default async function VendorBillingPage(props: {
                 </div>
 
                 <ul className="space-y-2 mb-6">
+                  <PlanLeadsHighlight
+                    planCode={p.code}
+                    leadsPerMonth={p.leadsPerMonth}
+                    asListItem
+                  />
                   {p.features.map((f) => (
                     <li key={f} className={`flex items-center gap-2 text-sm ${isCurrent ? "text-slate-200" : "text-slate-600"}`}>
                       <span className={`flex h-4 w-4 shrink-0 items-center justify-center rounded-full text-xs ${isCurrent ? "bg-white/20 text-white" : "bg-emerald-100 text-emerald-600"}`}>
