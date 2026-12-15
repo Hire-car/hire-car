@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { ImageWithFallback } from "@/components/image-with-fallback";
+import { VehicleImage } from "@/components/vehicle-image";
 import { MapPin, ArrowRight, CalendarDays } from "lucide-react";
 import { Card, CardContent } from "@/components/ui/card";
 import { SavedVehicleButton } from "@/components/saved-vehicle-button";
@@ -55,13 +55,13 @@ export function VehicleCard({
         data-vehicle-id={vehicle.id}
         className="flex-row p-0 gap-0 card-lift border-slate-200/80 shadow-xs overflow-hidden bg-white relative group"
       >
-        <div className="relative w-32 h-32 shrink-0 overflow-hidden rounded-none bg-white flex items-center justify-center">
-          <ImageWithFallback
+        <div className="relative w-36 aspect-[16/10] shrink-0 overflow-hidden rounded-none bg-white flex items-center justify-center">
+          <VehicleImage
             src={vehicle.imageUrl}
             alt={displayTitle}
             fill
             priority={priority}
-            sizes="128px"
+            sizes="144px"
             className="object-contain object-center relative z-10 p-2"
           />
         </div>
@@ -145,7 +145,7 @@ export function VehicleCard({
             className="absolute inset-0 z-10 flex items-center justify-center"
             aria-label={displayTitle}
           >
-            <ImageWithFallback
+            <VehicleImage
               src={vehicle.imageUrl}
               alt={displayTitle}
               fill
@@ -268,7 +268,7 @@ export function VehicleCard({
           className="absolute inset-0 z-10 flex items-center justify-center"
           aria-label={displayTitle}
         >
-          <ImageWithFallback
+          <VehicleImage
             src={vehicle.imageUrl}
             alt={displayTitle}
             fill

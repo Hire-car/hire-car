@@ -2,7 +2,7 @@ import Typesense from "typesense";
 import { optionalEnv } from "@/lib/config";
 import { createAdminClient } from "@/lib/supabase/admin";
 import type { Vehicle } from "@/lib/types";
-import { resolveVehicleImage } from "@/lib/image-utils";
+import { buildStorageUrl, normalizeVehicleImageUrl, resolveVehicleImage } from "@/lib/image-utils";
 import type { VehicleImageRecord } from "@/lib/image-utils";
 import { computeSuperHost } from "@/lib/vehicle-badges";
 import {
@@ -243,7 +243,10 @@ export async function searchVehicles(
           fuel: doc.fuel,
           transmission: doc.transmission,
           category: doc.category,
-          imageUrl: doc.primary_image_url || "",
+          imageUrl:
+            typeof doc.primary_image_url === "string" && doc.primary_image_url.trim()
+              ? normalizeVehicleImageUrl(doc.primary_image_url)
+              : "",
           vendorName: doc.vendor_name,
           vendorSlug: doc.vendor_slug,
           branchName: doc.branch_name,
@@ -261,7 +264,7 @@ export async function searchVehicles(
           freeCancellation: doc.free_cancellation,
           noHiddenFees: doc.no_hidden_fees,
           superHost: doc.super_host,
-          imageCount: (doc.image_count as number) || (doc.primary_image_url ? 1 : 0),
+          imageCount: (doc.image_count as number) || 1,
         };
       }) ?? []) as Vehicle[],
     );
@@ -295,6 +298,7 @@ export async function searchVehicles(
       } else {
         vehiclesMissingImages.forEach((v) => {
           v.imageUrl = getCategoryPlaceholder();
+          v.imageCount = v.imageCount || 1;
         });
       }
     }
@@ -692,8 +696,8 @@ export async function processSearchIndexJobs(limit = 10): Promise<{
             if (images && images.length > 0) {
               const bestImage = images.find((img) => img.approved);
               if (bestImage) {
-                const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL!;
-                docWithImages.primary_image_url = `${supabaseUrl}/storage/v1/object/public/vehicle-images/${bestImage.storage_path}`;
+                const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL || "";
+                docWithImages.primary_image_url = buildStorageUrl(supabaseUrl, bestImage);
               }
             }
 

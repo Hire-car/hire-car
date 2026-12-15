@@ -22,33 +22,52 @@ export default function customImageLoader({
     return src;
   }
 
-  // Rewrite Supabase public Storage URLs to the image transformation endpoint
-  // ONLY when explicitly enabled (Supabase Pro+ plans). On Free-tier projects,
-  // `/storage/v1/render/image/public/` is disabled and returns HTTP 403/400, so
-  // serve `/storage/v1/object/public/` directly and rely on `object-contain` CSS.
-  if (src.includes("/storage/v1/object/public/")) {
-    if (process.env.NEXT_PUBLIC_SUPABASE_IMAGE_TRANSFORMATIONS === "true") {
-      try {
-        const url = new URL(src);
+  // Normalize Supabase Storage public & render URLs so vehicle images never arrive pre-cropped.
+  // Rewriting `/object/public/` -> `/render/image/public/` is gated on Pro+ image transformations.
+  if (
+    src.includes("/storage/v1/object/public/") ||
+    src.includes("/storage/v1/render/image/public/")
+  ) {
+    try {
+      const url = new URL(src);
+      if (process.env.NEXT_PUBLIC_SUPABASE_IMAGE_TRANSFORMATIONS === "true") {
         url.pathname = url.pathname.replace(
           "/storage/v1/object/public/",
           "/storage/v1/render/image/public/"
         );
         url.searchParams.set("width", width.toString());
         url.searchParams.set("resize", "contain");
+        url.searchParams.delete("fit");
         if (quality) url.searchParams.set("quality", quality.toString());
         return url.href;
-      } catch {
-        return src;
       }
+
+      if (url.pathname.includes("/storage/v1/render/image/public/")) {
+        url.pathname = url.pathname.replace(
+          "/storage/v1/render/image/public/",
+          "/storage/v1/object/public/"
+        );
+        ["width", "height", "resize", "quality", "format", "fit"].forEach((param) => {
+          url.searchParams.delete(param);
+        });
+        return url.href;
+      }
+
+      return src;
+    } catch {
+      return src;
     }
-    return src;
   }
 
-  // Optimize Unsplash images natively via Imgix
+  // Optimize Unsplash images natively via Imgix without cropping
   if (src.includes("images.unsplash.com")) {
     try {
       const url = new URL(src);
+      const fit = url.searchParams.get("fit");
+      if (fit && fit !== "max") {
+        url.searchParams.set("fit", "max");
+      }
+      url.searchParams.delete("crop");
       url.searchParams.set("w", width.toString());
       if (quality) url.searchParams.set("q", quality.toString());
       url.searchParams.set("auto", "format,compress");
@@ -64,9 +83,16 @@ export default function customImageLoader({
   }
 
   try {
-    
-    // For absolute URLs not caught above, just append width
+    // For absolute URLs not caught above, preserve aspect ratio and append width
     const url = new URL(src);
+    const existingResize = url.searchParams.get("resize");
+    if (existingResize && existingResize !== "contain") {
+      url.searchParams.set("resize", "contain");
+    }
+    const existingFit = url.searchParams.get("fit");
+    if (existingFit && existingFit !== "contain" && existingFit !== "scale-down") {
+      url.searchParams.set("fit", "contain");
+    }
     url.searchParams.set("w", width.toString());
     if (quality) url.searchParams.set("q", quality.toString());
     return url.href;

@@ -31,15 +31,57 @@ export function getCategoryFallback(category?: string | null): string {
 }
 
 /**
+ * Normalize an external or pre-resolved vehicle image URL so stale Supabase
+ * render URLs revert to canonical object URLs before `customImageLoader` runs.
+ */
+export function normalizeVehicleImageUrl(rawUrl: string): string {
+  const trimmed = rawUrl.trim();
+  if (!trimmed) {
+    return GENERIC_PLACEHOLDER;
+  }
+
+  if (trimmed.includes("/storage/v1/render/image/public/")) {
+    try {
+      const url = new URL(trimmed);
+      url.pathname = url.pathname.replace(
+        "/storage/v1/render/image/public/",
+        "/storage/v1/object/public/",
+      );
+      ["width", "height", "resize", "quality", "format", "fit"].forEach((param) => {
+        url.searchParams.delete(param);
+      });
+      return url.href;
+    } catch {
+      return trimmed;
+    }
+  }
+
+  return trimmed;
+}
+
+/**
  * Build a Supabase Storage public URL for a vehicle_images row.
  *
  * @param supabaseUrl  process.env.NEXT_PUBLIC_SUPABASE_URL
  * @param img          A row from vehicle_images (needs storage_path + approved)
  */
 export function buildStorageUrl(supabaseUrl: string, img: VehicleImageRecord): string {
+  const rawPath = typeof img?.storage_path === "string" ? img.storage_path.trim() : "";
+  if (!rawPath) {
+    return GENERIC_PLACEHOLDER;
+  }
+
+  if (/^https?:\/\//i.test(rawPath)) {
+    return normalizeVehicleImageUrl(rawPath);
+  }
+
+  const baseUrl = (supabaseUrl || "").trim().replace(/\/+$/, "");
+  if (!baseUrl) {
+    return GENERIC_PLACEHOLDER;
+  }
+
   const bucket = img.approved ? "vehicle-images" : "pending-vehicle-images";
-  const baseUrl = supabaseUrl.replace(/\/+$/, "");
-  const cleanPath = img.storage_path.replace(/^\/+/, "");
+  const cleanPath = rawPath.replace(/^\/+/, "");
   // Construct direct public URL — avoids instantiating a Supabase client just for this
   return `${baseUrl}/storage/v1/object/public/${bucket}/${cleanPath}`;
 }
@@ -67,9 +109,9 @@ export function resolveVehicleImage(
   }
 
   const sorted = [...images].sort((a, b) => a.sort_order - b.sort_order);
-  // Prefer approved (public bucket) first. 
+  // Prefer approved (public bucket) first.
   // Do not show pending images on the public site to avoid 404 errors.
-  const best = sorted.find((img) => img.approved);
+  const best = sorted.find((img) => img.approved && typeof img.storage_path === "string" && img.storage_path.trim().length > 0);
   if (!best) {
     return getCategoryFallback(category);
   }
@@ -103,7 +145,9 @@ export function resolveGalleryImages(
   if (!images || images.length === 0) return [];
 
   // Only show approved images on the public site to avoid 404 errors
-  const approvedImages = images.filter((img) => img.approved);
+  const approvedImages = images.filter(
+    (img) => img.approved && typeof img.storage_path === "string" && img.storage_path.trim().length > 0,
+  );
   
   if (approvedImages.length === 0) return [];
 
