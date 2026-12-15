@@ -3,6 +3,7 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import { createFeaturedPlacement, endFeaturedPlacement } from "./actions";
 import { Star } from "lucide-react";
 import { ActionButton } from "@/components/admin/action-button";
+import { FormSubmitButton } from "@/components/ui/form-submit-button";
 
 export const metadata = { title: "Featured Placements" };
 
@@ -76,9 +77,11 @@ export default async function AdminFeaturedPage() {
             className="mt-1 w-full rounded-lg border border-input px-3 py-2 text-sm"
           />
         </div>
-        <button type="submit" className="md:col-span-2 rounded-xl bg-primary px-4 py-2.5 text-sm font-semibold text-primary-foreground">
-          Create placement
-        </button>
+        <FormSubmitButton
+          label="Create placement"
+          pendingLabel="Creating..."
+          className="md:col-span-2 inline-flex items-center justify-center gap-2 rounded-xl bg-primary px-4 py-2.5 text-sm font-semibold text-primary-foreground disabled:opacity-50 disabled:cursor-not-allowed"
+        />
       </form>
 
       <div className="rounded-2xl border border-border bg-card overflow-x-auto">

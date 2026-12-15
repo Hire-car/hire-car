@@ -53,6 +53,7 @@ export function EnquiryWidget({
   vendorName = "Rental Operator",
 }: EnquiryWidgetProps) {
   const router = useRouter();
+  const submitInFlightRef = useRef(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [success, setSuccess] = useState(false);
   const [leadId, setLeadId] = useState<string | null>(null);
@@ -193,6 +194,9 @@ export function EnquiryWidget({
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (submitInFlightRef.current || isSubmitting) {
+      return;
+    }
 
     if (!startDate || !endDate) {
       setError("Please select both a start date and an end date.");
@@ -233,6 +237,7 @@ export function EnquiryWidget({
       return;
     }
 
+    submitInFlightRef.current = true;
     setIsSubmitting(true);
     setError(null);
 
@@ -283,6 +288,7 @@ export function EnquiryWidget({
       setError(err instanceof Error ? err.message : "Something went wrong. Please try again.");
       setTurnstileToken("");
     } finally {
+      submitInFlightRef.current = false;
       setIsSubmitting(false);
     }
   };
@@ -660,13 +666,17 @@ export function EnquiryWidget({
             ) : (
               <MessageCircle className="h-4 w-4" />
             )}
-            {formMode === "book"
-              ? instantBook
+            {isSubmitting ? (
+              "Submitting..."
+            ) : formMode === "book" ? (
+              instantBook
                 ? "Instant Book"
                 : "Request to Book"
-              : formMode === "email"
-              ? "Send Email Enquiry"
-              : "Send Message"}
+            ) : formMode === "email" ? (
+              "Send Email Enquiry"
+            ) : (
+              "Send Message"
+            )}
           </button>
         </div>
       </form>

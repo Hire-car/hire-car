@@ -3,6 +3,7 @@ import { getFaqs } from "@/lib/data/faqs";
 import { MessageCircleQuestion, Plus, Trash2, Edit2 } from "lucide-react";
 import { createFaq, updateFaq, deleteFaq } from "./actions";
 import { ActionButton } from "@/components/admin/action-button";
+import { FormSubmitButton } from "@/components/ui/form-submit-button";
 
 export const metadata = { title: "Manage FAQs" };
 
@@ -69,9 +70,12 @@ export default async function AdminFaqsPage() {
           />
         </div>
 
-        <button type="submit" className="md:col-span-2 rounded-xl bg-primary px-4 py-2.5 text-sm font-semibold text-primary-foreground mt-2 w-fit">
-          Add FAQ
-        </button>
+        <FormSubmitButton
+          label="Add FAQ"
+          pendingLabel="Creating..."
+          icon={<Plus className="h-4 w-4" />}
+          className="md:col-span-2 inline-flex items-center gap-2 rounded-xl bg-primary px-4 py-2.5 text-sm font-semibold text-primary-foreground mt-2 w-fit disabled:opacity-50 disabled:cursor-not-allowed"
+        />
       </form>
 
       <div className="space-y-6">
@@ -129,9 +133,12 @@ export default async function AdminFaqsPage() {
                     </div>
 
                     <div className="md:col-span-2 flex items-center gap-3">
-                      <button type="submit" className="flex items-center gap-2 rounded-lg bg-slate-900 px-4 py-2 text-sm font-medium text-white hover:bg-slate-800">
-                        <Edit2 className="h-4 w-4" /> Save Changes
-                      </button>
+                      <FormSubmitButton
+                        label="Save Changes"
+                        pendingLabel="Saving..."
+                        icon={<Edit2 className="h-4 w-4" />}
+                        className="flex items-center gap-2 rounded-lg bg-slate-900 px-4 py-2 text-sm font-medium text-white hover:bg-slate-800 disabled:opacity-50 disabled:cursor-not-allowed"
+                      />
                       <ActionButton
                         action={deleteFaq.bind(null, faq.id)}
                         label="Delete"

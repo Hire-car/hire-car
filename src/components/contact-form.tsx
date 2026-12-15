@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import Script from "next/script";
 import { Turnstile, SCRIPT_URL, DEFAULT_ONLOAD_NAME } from "@marsidev/react-turnstile";
 import { Send } from "lucide-react";
@@ -13,18 +13,23 @@ const topics = [
 ] as const;
 
 export function ContactForm() {
+  const submitInFlightRef = useRef(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [turnstileToken, setTurnstileToken] = useState("");
   const [message, setMessage] = useState<{ type: "success" | "error"; text: string } | null>(null);
 
   async function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (submitInFlightRef.current || isSubmitting) {
+      return;
+    }
 
     if (!turnstileToken) {
       setMessage({ type: "error", text: "Please complete the security challenge." });
       return;
     }
 
+    submitInFlightRef.current = true;
     setIsSubmitting(true);
     setMessage(null);
 
@@ -60,6 +65,7 @@ export function ContactForm() {
         text: error instanceof Error ? error.message : "Unable to send message",
       });
     } finally {
+      submitInFlightRef.current = false;
       setIsSubmitting(false);
     }
   }
