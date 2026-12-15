@@ -107,7 +107,15 @@ export async function upsertVehicleDocument(document: Record<string, unknown>) {
     return { skipped: true };
   }
 
-  await client.collections(VEHICLE_COLLECTION_NAME).documents().upsert(document);
+  const normalizedDoc =
+    typeof document.primary_image_url === "string" && document.primary_image_url.trim()
+      ? {
+          ...document,
+          primary_image_url: normalizeVehicleImageUrl(document.primary_image_url),
+        }
+      : document;
+
+  await client.collections(VEHICLE_COLLECTION_NAME).documents().upsert(normalizedDoc);
   return { skipped: false };
 }
 
