@@ -5,9 +5,9 @@ import { safeInvalidateTag } from "@/lib/cache/safe-cache";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { requireUser } from "@/lib/security/auth";
 import {
-  ensureUserCanManageOrganization,
   getVehicleLimitInfo,
 } from "@/lib/data/vendor";
+import { authorizeVehicleOrganizationAccess } from "@/lib/admin/vendor-fleet";
 import { vehicleSchema } from "@/lib/validation/schemas";
 import { uniqueSlug } from "@/lib/slug";
 import { invalidatePseoForVehicle } from "@/lib/seo/vehicle-invalidation";
@@ -29,15 +29,19 @@ function isMissingVehicleColumnError(
     error.code === "22P02" ||
     Boolean(
       error.message?.includes("suburb") ||
-        error.message?.includes("is_deleted") ||
-        error.message?.includes("deleted_at") ||
-        error.message?.includes("vehicle_images") ||
-        error.message?.includes("invalid input value for enum"),
+      error.message?.includes("is_deleted") ||
+      error.message?.includes("deleted_at") ||
+      error.message?.includes("vehicle_images") ||
+      error.message?.includes("invalid input value for enum"),
     )
   );
 }
 
-function revalidateVehicleMutationCaches(organizationId: string, userId?: string) {
+function revalidateVehicleMutationCaches(
+  organizationId: string,
+  userId?: string,
+  branchIds?: Array<string | null | undefined>,
+) {
   safeInvalidateTag(`vendor-vehicles-${organizationId}`);
   safeInvalidateTag(`vendor-metrics-${organizationId}`);
   if (userId) {
@@ -45,6 +49,8 @@ function revalidateVehicleMutationCaches(organizationId: string, userId?: string
   }
   safeInvalidateTag("vendor-context");
   safeInvalidateTag("admin-listings");
+  safeInvalidateTag("admin-vendors");
+  safeInvalidateTag("admin-branches");
   safeInvalidateTag("vehicles");
   safeInvalidateTag("public");
   safeInvalidateTag("featured");
@@ -53,6 +59,12 @@ function revalidateVehicleMutationCaches(organizationId: string, userId?: string
   revalidatePath("/vendor/vehicles", "layout");
   revalidatePath("/vendor/dashboard");
   revalidatePath("/admin/listings");
+  revalidatePath(`/admin/vendors/${organizationId}/listings`);
+  revalidatePath("/admin/vendors", "layout");
+  for (const bId of new Set((branchIds ?? []).filter((v): v is string => Boolean(v)))) {
+    revalidatePath(`/admin/branches/${bId}/vehicles`);
+  }
+  revalidatePath("/admin/branches", "layout");
   revalidatePath("/search");
   revalidatePath("/");
 }
@@ -183,7 +195,7 @@ export async function createVehicle(formData: FormData): Promise<VehicleActionRe
       return { success: false, error: "Organization and branch are required" };
     }
 
-    await ensureUserCanManageOrganization(user.id, organizationId);
+    const access = await authorizeVehicleOrganizationAccess(user, organizationId);
 
     const parseResult = vehicleSchema.safeParse({
       branchId,
@@ -269,12 +281,13 @@ export async function createVehicle(formData: FormData): Promise<VehicleActionRe
 
       const { data: orgData } = await supabase
         .from("organizations")
-        .select("status, branches!inner(id)")
+        .select("status, branches!inner(id, status)")
         .eq("id", organizationId)
         .eq("branches.id", branchId)
         .single();
 
-      if (!orgData) {
+      const matchedBranches = (orgData?.branches as unknown as Array<{ id: string; status?: string }> | null) ?? [];
+      if (!orgData || matchedBranches.some((b) => b.status === "deleted")) {
         return { success: false, error: "Invalid branch or organization" };
       }
 
@@ -370,6 +383,8 @@ export async function createVehicle(formData: FormData): Promise<VehicleActionRe
         metadata: {
           organization_id: organizationId,
           branch_id: branchId,
+          actor_role: access.actorRole,
+          managed_on_behalf_of_vendor: access.actorRole === "super_admin",
           ...(rawIdempotencyKey ? { idempotency_key: rawIdempotencyKey } : {}),
         },
       }).then(({ error: e }) => { if (e) console.warn("audit_logs insert failed:", e.message); });
@@ -400,7 +415,7 @@ export async function createVehicle(formData: FormData): Promise<VehicleActionRe
 
       await syncVehicleCompletenessStatus(vehicle.id, supabase);
 
-      revalidateVehicleMutationCaches(organizationId, user.id);
+      revalidateVehicleMutationCaches(organizationId, user.id, [branchId]);
       await invalidatePseoForVehicle(supabase, vehicle.id);
 
       return { success: true, vehicleId: vehicle.id };
@@ -421,17 +436,18 @@ export async function createVehicle(formData: FormData): Promise<VehicleActionRe
 }
 
 export async function updateVehicle(formData: FormData): Promise<VehicleActionResult> {
-  const user = await requireUser();
+  try {
+    const user = await requireUser();
 
-  const vehicleId = formData.get("vehicleId") as string;
-  const organizationId = formData.get("organizationId") as string;
+    const vehicleId = formData.get("vehicleId") as string;
+    const organizationId = formData.get("organizationId") as string;
 
-  if (!vehicleId || !organizationId) {
-    return { success: false, error: "Vehicle ID and organization are required" };
-  }
+    if (!vehicleId || !organizationId) {
+      return { success: false, error: "Vehicle ID and organization are required" };
+    }
 
-  // Verify user has permission
-  await ensureUserCanManageOrganization(user.id, organizationId);
+    // Verify user has permission (org manager/owner OR platform Super Admin)
+    const access = await authorizeVehicleOrganizationAccess(user, organizationId);
 
   // Validate input
   const parseResult = vehicleSchema.partial().safeParse({
@@ -515,16 +531,19 @@ export async function updateVehicle(formData: FormData): Promise<VehicleActionRe
   if (data.freeCancellation !== undefined) updateData.free_cancellation = data.freeCancellation;
   if (data.noHiddenFees !== undefined) updateData.no_hidden_fees = data.noHiddenFees;
   if (data.branchId) {
-    // Verify new branch belongs to organization
+    // Verify new branch belongs to organization and is not soft-deleted
     const { data: branch } = await supabase
       .from("branches")
-      .select("id")
+      .select("id, status")
       .eq("id", data.branchId)
       .eq("organization_id", organizationId)
       .single();
 
     if (!branch) {
       return { success: false, error: "Invalid branch for this organization" };
+    }
+    if (branch.status === "deleted") {
+      return { success: false, error: "Cannot assign vehicle to a deleted branch" };
     }
     updateData.branch_id = data.branchId;
   }
@@ -610,7 +629,14 @@ export async function updateVehicle(formData: FormData): Promise<VehicleActionRe
     action: "vehicle_updated",
     resource_type: "vehicle",
     resource_id: vehicleId,
-    metadata: { organization_id: organizationId, updated_fields: Object.keys(updateData) },
+    metadata: {
+      organization_id: organizationId,
+      branch_id: (updateData.branch_id as string | undefined) ?? existingVehicle.branch_id,
+      previous_branch_id: existingVehicle.branch_id,
+      actor_role: access.actorRole,
+      managed_on_behalf_of_vendor: access.actorRole === "super_admin",
+      updated_fields: Object.keys(updateData),
+    },
   });
 
   // Handle temporary uploaded images
@@ -625,7 +651,7 @@ export async function updateVehicle(formData: FormData): Promise<VehicleActionRe
           .eq("vehicle_id", vehicleId)
           .order("sort_order", { ascending: false })
           .limit(1);
-          
+
         let nextSortOrder = (existingImages?.[0]?.sort_order ?? -1) + 1;
 
         const newImages = tempImagePaths.map((path: string) => {
@@ -652,11 +678,19 @@ export async function updateVehicle(formData: FormData): Promise<VehicleActionRe
   // Sync completeness status based on details and images, and sync search index with true resolved status
   await syncVehicleCompletenessStatus(vehicleId, supabase);
 
-  revalidateVehicleMutationCaches(organizationId, user.id);
-  revalidatePath(`/vendor/vehicles/${vehicleId}`);
-  await invalidatePseoForVehicle(supabase, vehicleId);
+    revalidateVehicleMutationCaches(organizationId, user.id, [
+      existingVehicle.branch_id,
+      data.branchId,
+    ]);
+    revalidatePath(`/vendor/vehicles/${vehicleId}`);
+    await invalidatePseoForVehicle(supabase, vehicleId);
 
-  return { success: true, vehicleId };
+    return { success: true, vehicleId };
+  } catch (err) {
+    console.error("updateVehicle error:", err);
+    const message = err instanceof Error ? err.message : "An unexpected error occurred";
+    return { success: false, error: message };
+  }
 }
 
 export async function deleteVehicle(formData: FormData): Promise<VehicleActionResult> {
@@ -669,15 +703,15 @@ export async function deleteVehicle(formData: FormData): Promise<VehicleActionRe
     return { success: false, error: "Vehicle ID and organization are required" };
   }
 
-  // Verify user has permission
-  await ensureUserCanManageOrganization(user.id, organizationId);
+  // Verify user has permission (org manager/owner OR platform Super Admin)
+  const access = await authorizeVehicleOrganizationAccess(user, organizationId);
 
   const supabase = createAdminClient();
 
   // Verify vehicle belongs to organization
   const { data: existingVehicle } = await supabase
     .from("vehicles")
-    .select("id, status")
+    .select("id, status, branch_id")
     .eq("id", vehicleId)
     .eq("organization_id", organizationId)
     .single();
@@ -717,7 +751,7 @@ export async function deleteVehicle(formData: FormData): Promise<VehicleActionRe
   }
 
   // Evict immediately from Typesense & pSEO while keeping historical lead/booking assets intact
-  await deleteVehicleDocument(vehicleId).catch(() => {});
+  await deleteVehicleDocument(vehicleId).catch(() => { });
   await supabase.from("search_index_jobs").insert({
     vehicle_id: vehicleId,
     operation: "delete",
@@ -734,17 +768,24 @@ export async function deleteVehicle(formData: FormData): Promise<VehicleActionRe
     action: "vehicle_deleted",
     resource_type: "vehicle",
     resource_id: vehicleId,
-    metadata: { organization_id: organizationId, soft_deleted: true },
+    metadata: {
+      organization_id: organizationId,
+      soft_deleted: true,
+      actor_role: access.actorRole,
+      managed_on_behalf_of_vendor: access.actorRole === "super_admin",
+    },
   });
 
-  revalidateVehicleMutationCaches(organizationId, user.id);
+  revalidateVehicleMutationCaches(organizationId, user.id, [
+    (existingVehicle as { branch_id?: string | null }).branch_id,
+  ]);
 
   return { success: true, vehicleId };
 }
 
 export async function getVehicleFeatures(vehicleId: string, organizationId: string): Promise<string[]> {
   const user = await requireUser();
-  await ensureUserCanManageOrganization(user.id, organizationId);
+  await authorizeVehicleOrganizationAccess(user, organizationId);
 
   const supabase = createAdminClient();
   const { data } = await supabase
@@ -757,7 +798,7 @@ export async function getVehicleFeatures(vehicleId: string, organizationId: stri
 
 export async function getOrganizationVehicles(organizationId: string, page: number = 1, pageSize: number = 50) {
   const user = await requireUser();
-  await ensureUserCanManageOrganization(user.id, organizationId);
+  await authorizeVehicleOrganizationAccess(user, organizationId);
 
   const supabase = createAdminClient();
   const start = (page - 1) * pageSize;
@@ -829,7 +870,7 @@ export async function getVehicleImageCounts(vehicleIds: string[]): Promise<Recor
     .from("vehicle_images")
     .select("vehicle_id")
     .in("vehicle_id", vehicleIds);
-    
+
   return (data || []).reduce((acc: Record<string, number>, img: { vehicle_id: string }) => {
     acc[img.vehicle_id] = (acc[img.vehicle_id] || 0) + 1;
     return acc;

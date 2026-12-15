@@ -848,7 +848,7 @@ export async function softDeleteVehicleAction(
 
   const { data: vehicle, error: vehicleErr } = await supabase
     .from("vehicles")
-    .select("id, title, status")
+    .select("id, title, status, organization_id, branch_id")
     .eq("id", validVehicleId)
     .maybeSingle();
 
@@ -923,9 +923,19 @@ export async function softDeleteVehicleAction(
 
   revalidatePath("/admin/listings");
   revalidatePath("/admin/vehicles");
+  if ((vehicle as { organization_id?: string | null }).organization_id) {
+    revalidatePath(`/admin/vendors/${(vehicle as { organization_id: string }).organization_id}/listings`);
+  }
+  if ((vehicle as { branch_id?: string | null }).branch_id) {
+    revalidatePath(`/admin/branches/${(vehicle as { branch_id: string }).branch_id}/vehicles`);
+  }
+  revalidatePath("/admin/vendors", "layout");
+  revalidatePath("/admin/branches", "layout");
   revalidatePath("/admin");
   revalidatePath("/search");
   safeRevalidateTag("admin-listings");
+  safeRevalidateTag("admin-vendors");
+  safeRevalidateTag("admin-branches");
   safeRevalidateTag("vehicles");
   safeRevalidateTag("public");
   safeRevalidateTag("featured");
@@ -971,7 +981,7 @@ export async function updateVehicleStatusAction(
 
   const { data: vehicle, error: vehicleErr } = await supabase
     .from("vehicles")
-    .select("id, title, status, suspended_at")
+    .select("id, title, status, suspended_at, organization_id, branch_id")
     .eq("id", validVehicleId)
     .maybeSingle();
 
@@ -1050,9 +1060,19 @@ export async function updateVehicleStatusAction(
 
   revalidatePath("/admin/listings");
   revalidatePath("/admin/vehicles");
+  if ((vehicle as { organization_id?: string | null }).organization_id) {
+    revalidatePath(`/admin/vendors/${(vehicle as { organization_id: string }).organization_id}/listings`);
+  }
+  if ((vehicle as { branch_id?: string | null }).branch_id) {
+    revalidatePath(`/admin/branches/${(vehicle as { branch_id: string }).branch_id}/vehicles`);
+  }
+  revalidatePath("/admin/vendors", "layout");
+  revalidatePath("/admin/branches", "layout");
   revalidatePath("/admin");
   revalidatePath("/search");
   safeRevalidateTag("admin-listings");
+  safeRevalidateTag("admin-vendors");
+  safeRevalidateTag("admin-branches");
   safeRevalidateTag("vehicles");
   safeRevalidateTag("public");
   safeRevalidateTag("featured");

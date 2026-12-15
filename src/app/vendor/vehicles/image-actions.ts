@@ -4,7 +4,7 @@ import { revalidatePath } from "next/cache";
 import { safeInvalidateTag } from "@/lib/cache/safe-cache";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { requireUser } from "@/lib/security/auth";
-import { ensureUserCanManageOrganization } from "@/lib/data/vendor";
+import { authorizeVehicleOrganizationAccess } from "@/lib/admin/vendor-fleet";
 import { invalidatePseoForVehicle } from "@/lib/seo/vehicle-invalidation";
 import { syncVehicleCompletenessStatus } from "./actions";
 import { z } from "zod";
@@ -54,7 +54,7 @@ export async function uploadTempVehicleImage(
   }
 
   // Verify user has permission
-  await ensureUserCanManageOrganization(user.id, organizationId);
+  await authorizeVehicleOrganizationAccess(user, organizationId);
 
   const supabase = createAdminClient();
 
@@ -131,7 +131,7 @@ export async function deleteTempVehicleImage(formData: FormData): Promise<{ succ
     return { success: false, error: "Missing required fields" };
   }
 
-  await ensureUserCanManageOrganization(user.id, organizationId);
+  await authorizeVehicleOrganizationAccess(user, organizationId);
   const supabase = createAdminClient();
 
   // Make sure it's a temp image to avoid deleting approved ones via this endpoint
@@ -168,14 +168,14 @@ export async function deleteVehicleImage(formData: FormData): Promise<ImageActio
   }
 
   // Verify user has permission
-  await ensureUserCanManageOrganization(user.id, organizationId);
+  const access = await authorizeVehicleOrganizationAccess(user, organizationId);
 
   const supabase = createAdminClient();
 
   // Get image record with vehicle info
   const { data: image, error: imageError } = await supabase
     .from("vehicle_images")
-    .select("id, storage_path, vehicle_id, approved, vehicles!inner(organization_id)")
+    .select("id, storage_path, vehicle_id, approved, vehicles!inner(organization_id, branch_id)")
     .eq("id", imageId)
     .single();
 
@@ -184,7 +184,11 @@ export async function deleteVehicleImage(formData: FormData): Promise<ImageActio
   }
 
   // Verify vehicle belongs to organization
-  const vehicleOrgId = (image.vehicles as unknown as { organization_id: string }).organization_id;
+  const vehicleRelation = image.vehicles as unknown as {
+    organization_id: string;
+    branch_id?: string | null;
+  };
+  const vehicleOrgId = vehicleRelation.organization_id;
   if (vehicleOrgId !== organizationId) {
     return { success: false, error: "Access denied" };
   }
@@ -211,6 +215,8 @@ export async function deleteVehicleImage(formData: FormData): Promise<ImageActio
     metadata: {
       vehicle_id: image.vehicle_id,
       organization_id: organizationId,
+      actor_role: access.actorRole,
+      managed_on_behalf_of_vendor: access.actorRole === "super_admin",
     },
   });
 
@@ -227,6 +233,10 @@ export async function deleteVehicleImage(formData: FormData): Promise<ImageActio
   revalidatePath("/vendor/vehicles", "layout");
   revalidatePath(`/vendor/vehicles/${image.vehicle_id}`);
   revalidatePath("/admin/listings");
+  revalidatePath(`/admin/vendors/${organizationId}/listings`);
+  if (vehicleRelation.branch_id) {
+    revalidatePath(`/admin/branches/${vehicleRelation.branch_id}/vehicles`);
+  }
 
   return { success: true, imageId, path: image.storage_path };
 }
@@ -235,7 +245,7 @@ export async function deleteVehicleImage(formData: FormData): Promise<ImageActio
 
 export async function getVehicleImages(vehicleId: string, organizationId: string) {
   const user = await requireUser();
-  await ensureUserCanManageOrganization(user.id, organizationId);
+  await authorizeVehicleOrganizationAccess(user, organizationId);
 
   const supabase = createAdminClient();
 

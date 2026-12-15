@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { requireAdminRole } from "@/lib/security/auth";
+import { requireAdminRole, userIsOwnerOrSuperAdmin } from "@/lib/security/auth";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { safeUnstableCache } from "@/lib/cache/safe-cache";
 import { Badge } from "@/components/ui/badge";
@@ -65,8 +65,11 @@ const getCachedVendorsPageData = safeUnstableCache(
 );
 
 export default async function AdminVendorsPage({ searchParams }: AdminVendorsPageProps) {
-  await requireAdminRole(["moderator", "super_admin"]);
-  const params = await searchParams;
+  const user = await requireAdminRole(["moderator", "super_admin"]);
+  const [params, isSuperAdmin] = await Promise.all([
+    searchParams,
+    userIsOwnerOrSuperAdmin(user),
+  ]);
 
   const statusFilter = params.status || "pending";
   const page = Math.max(1, parseInt(params.page || "1", 10) || 1);
@@ -143,6 +146,7 @@ export default async function AdminVendorsPage({ searchParams }: AdminVendorsPag
         data={tableData}
         statusFilter={statusFilter}
         moderateVendor={moderateVendor}
+        canManageListings={isSuperAdmin}
       />
       
       {/* Basic Pagination Controls */}
