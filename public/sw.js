@@ -57,8 +57,6 @@ function isApiRequest(url) {
   return url.pathname.startsWith('/api/');
 }
 
-
-
 // ---------------------------------------------------------------------------
 // Caching strategy implementations
 // ---------------------------------------------------------------------------
@@ -75,8 +73,6 @@ async function cacheFirst(request, cacheName) {
   }
   return response;
 }
-
-
 
 // Network-first: try the network, fall back to cache on failure.
 async function networkFirst(request, cacheName) {
@@ -199,7 +195,7 @@ self.addEventListener('fetch', (event) => {
   }
 
   // Navigation requests (HTML pages): always network-first so new deploys
-  // (e.g. layout or object-contain CSS updates) never serve stale cached HTML.
+  // and fresh listings never serve stale cached HTML snapshots.
   if (request.mode === 'navigate') {
     event.respondWith(networkFirst(request, PAGE_CACHE).catch(offlineFallback));
     return;

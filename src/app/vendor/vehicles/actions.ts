@@ -56,6 +56,7 @@ function revalidateVehicleMutationCaches(
   safeInvalidateTag("public");
   safeInvalidateTag("featured");
   safeInvalidateTag("stats");
+  safeInvalidateTag("vendors");
   revalidatePath("/vendor/vehicles", "page");
   revalidatePath("/vendor/vehicles", "layout");
   revalidatePath("/vendor/dashboard");
@@ -68,6 +69,8 @@ function revalidateVehicleMutationCaches(
   }
   revalidatePath("/admin/branches/[branchId]/vehicles", "page");
   revalidatePath("/admin/branches", "layout");
+  revalidatePath("/vendors");
+  revalidatePath("/vendors/[slug]", "page");
   revalidatePath("/search");
   revalidatePath("/");
 }
@@ -78,7 +81,7 @@ export async function syncVehicleCompletenessStatus(vehicleId: string, supabase:
 
   // Verify that the organization has an active paid subscription before approving/publishing.
   // Optional profile fields (VIN, license plate, color, gallery images) do NOT block publication
-  // and must never force an approved vehicle back to pending or suspended.
+  // and must never demote an approved listing back to pending, suspended, or evict it from search.
   const limitInfo = await getVehicleLimitInfo(vehicle.organization_id, vehicle.branch_id);
 
   if (
@@ -92,7 +95,7 @@ export async function syncVehicleCompletenessStatus(vehicleId: string, supabase:
       await supabase.from("vehicles").update({ status: newStatus }).eq("id", vehicleId);
 
       // Vehicle approval and individual image approval are treated strictly independently.
-      // Changing vehicle approval status must not overwrite independent image moderation decisions.
+      // Changing vehicle publication status must not overwrite independent image moderation decisions.
 
       // Create search index job since status changed
       await supabase.from("search_index_jobs").insert({
@@ -103,7 +106,7 @@ export async function syncVehicleCompletenessStatus(vehicleId: string, supabase:
         await processSearchIndexJobs();
       });
     } else if (newStatus === "approved") {
-      // Vehicle remains approved but details/images may have updated - ensure search index is refreshed
+      // Vehicle remains approved — ensure search index is refreshed (even with 0 images)
       await supabase.from("search_index_jobs").insert({
         vehicle_id: vehicleId,
         operation: "upsert",
