@@ -262,7 +262,7 @@ export async function searchVehicles(
           vendorLogoUrl: doc.vendor_logo_url,
           freeDelivery: doc.free_delivery,
           freeCancellation: doc.free_cancellation,
-          noHiddenFees: doc.no_hidden_fees,
+          noHiddenFees: doc.no_hidden_fees === true,
           superHost: doc.super_host,
           imageCount: (doc.image_count as number) || 1,
         };

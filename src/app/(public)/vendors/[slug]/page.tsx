@@ -170,7 +170,7 @@ async function getVendorVehicles(organizationId: string): Promise<Vehicle[]> {
     .from("vehicles")
     .select(`
       id, slug, title, make, model, year, seats, fuel, transmission, category,
-      price_per_day_aud, status,
+      price_per_day_aud, status, no_hidden_fees,
       organizations!inner(name, slug),
       branches!inner(name, city, state, status),
       vehicle_images(storage_path, approved, sort_order)
@@ -207,6 +207,7 @@ async function getVendorVehicles(organizationId: string): Promise<Vehicle[]> {
       vendorSlug: org.slug,
       branchName: branch.name,
       verified: true,
+      noHiddenFees: (v as { no_hidden_fees?: boolean | null }).no_hidden_fees === true,
       imageCount: imgs.length || 1,
     };
   });
