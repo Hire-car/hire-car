@@ -395,11 +395,27 @@ describe("Global Vehicle Image System — Full-Image Display & Regression Protec
         compactRender.unmount();
       }
 
-      // normalizeVehicleImageUrl & buildStorageUrl sanitize stale render URLs and empty paths
+      // normalizeVehicleImageUrl & buildStorageUrl sanitize stale render URLs, cover params, and empty paths
       expect(
         normalizeVehicleImageUrl(
           "https://xyzcompany.supabase.co/storage/v1/render/image/public/vehicle-images/org-1/a.jpg?resize=cover",
         ),
+      ).toBe("https://xyzcompany.supabase.co/storage/v1/object/public/vehicle-images/org-1/a.jpg");
+      expect(
+        normalizeVehicleImageUrl(
+          "https://xyzcompany.supabase.co/storage/v1/object/public/vehicle-images/org-1/a.jpg?width=400&resize=cover",
+        ),
+      ).toBe("https://xyzcompany.supabase.co/storage/v1/object/public/vehicle-images/org-1/a.jpg");
+      expect(
+        normalizeVehicleImageUrl(
+          "https://cdn.example.com/cars/c200.jpg?resize=cover&fit=crop&crop=entropy",
+        ),
+      ).toBe("https://cdn.example.com/cars/c200.jpg?resize=contain&fit=contain");
+      expect(
+        customImageLoader({
+          src: "https://xyzcompany.supabase.co/storage/v1/object/public/vehicle-images/org-1/a.jpg?width=400&resize=cover",
+          width: 640,
+        }),
       ).toBe("https://xyzcompany.supabase.co/storage/v1/object/public/vehicle-images/org-1/a.jpg");
       expect(
         buildStorageUrl("https://xyzcompany.supabase.co", {
@@ -429,13 +445,30 @@ describe("Global Vehicle Image System — Full-Image Display & Regression Protec
       );
       expect(locationCardSrc).toContain("object-cover");
 
-      // Typesense search adapter uses buildStorageUrl + imageCount fallback >= 1
+      // Typesense search adapter normalizes indexed primary_image_url, uses buildStorageUrl, and sets imageCount fallback >= 1
       const typesenseSrc = fs.readFileSync(
         path.join(rootDir, "src/lib/search/typesense.ts"),
         "utf-8",
       );
+      expect(typesenseSrc).toContain("primary_image_url: normalizeVehicleImageUrl(document.primary_image_url)");
       expect(typesenseSrc).toContain("buildStorageUrl(supabaseUrl, bestImage)");
       expect(typesenseSrc).toContain("imageCount: (doc.image_count as number) || 1");
+    });
+
+    it("prevents Service Worker from serving stale pre-fix object-cover HTML across deploys", () => {
+      const swSource = fs.readFileSync(path.join(rootDir, "public/sw.js"), "utf-8");
+      expect(swSource).not.toContain("const VERSION = 'v4'");
+      expect(swSource).toContain("if (url.pathname === '/sw.js') return;");
+      const navMatch = swSource.match(/if \(request\.mode === 'navigate'\) \{[\s\S]*?\n  \}/);
+      expect(navMatch?.[0]).toContain("networkFirst(request, PAGE_CACHE)");
+      expect(navMatch?.[0]).not.toContain("staleWhileRevalidate");
+
+      const nextConfigSource = fs.readFileSync(path.join(rootDir, "next.config.ts"), "utf-8");
+      expect(nextConfigSource).toContain('source: "/sw.js"');
+      expect(nextConfigSource).toContain("no-cache, no-store, must-revalidate");
+
+      const layoutSource = fs.readFileSync(path.join(rootDir, "src/app/layout.tsx"), "utf-8");
+      expect(layoutSource).toContain("updateViaCache: 'none'");
     });
   });
 });

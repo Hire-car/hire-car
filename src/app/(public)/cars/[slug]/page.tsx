@@ -388,6 +388,15 @@ export default async function VehicleDetailPage({
                   <Eye className="h-4 w-4" />
                   {vehicle.views_count} Views
                 </div>
+                {(vehicle as { no_hidden_fees?: boolean | null }).no_hidden_fees === true && (
+                  <span
+                    data-testid="detail-no-hidden-fees-badge"
+                    className="inline-flex items-center gap-1 rounded-full bg-emerald-50 border border-emerald-200 px-2.5 py-0.5 text-xs font-semibold text-emerald-700"
+                  >
+                    <Check className="h-3 w-3" strokeWidth={2.5} />
+                    No hidden fees
+                  </span>
+                )}
               </div>
             </div>
 
@@ -502,7 +511,7 @@ export default async function VehicleDetailPage({
                 <ul className="space-y-2.5">
                   {[
                     "Verified vendor listings",
-                    "No booking fees or hidden charges",
+                    "No booking fees — vendor extras shown upfront",
                     "Direct contact with operator",
                     "Australia-wide coverage",
                   ].map((item) => (

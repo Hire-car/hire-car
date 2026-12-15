@@ -56,6 +56,7 @@ function revalidateVehicleMutationCaches(
   safeInvalidateTag("public");
   safeInvalidateTag("featured");
   safeInvalidateTag("stats");
+  safeInvalidateTag("vendors");
   revalidatePath("/vendor/vehicles", "page");
   revalidatePath("/vendor/vehicles", "layout");
   revalidatePath("/vendor/dashboard");
@@ -68,6 +69,8 @@ function revalidateVehicleMutationCaches(
   }
   revalidatePath("/admin/branches/[branchId]/vehicles", "page");
   revalidatePath("/admin/branches", "layout");
+  revalidatePath("/vendors");
+  revalidatePath("/vendors/[slug]", "page");
   revalidatePath("/search");
   revalidatePath("/");
 }
@@ -76,26 +79,23 @@ export async function syncVehicleCompletenessStatus(vehicleId: string, supabase:
   const { data: vehicle } = await supabase.from("vehicles").select("*").eq("id", vehicleId).single();
   if (!vehicle) return;
 
-  const { count: imagesCount } = await supabase
-    .from("vehicle_images")
-    .select("id", { count: "exact", head: true })
-    .eq("vehicle_id", vehicleId);
-
-  const missing = [];
-  if (!vehicle.vin && !vehicle.license_plate) missing.push("VIN or License Plate");
-  if (!vehicle.color) missing.push("Color");
-  if (imagesCount === 0) missing.push("At least 1 Image");
-
-  // Verify that the organization has an active paid subscription before approving/publishing
+  // Verify that the organization has an active paid subscription before approving/publishing.
+  // Optional profile fields (VIN, license plate, color, gallery images) do NOT block publication
+  // and must never demote an approved listing back to pending, suspended, or evict it from search.
   const limitInfo = await getVehicleLimitInfo(vehicle.organization_id, vehicle.branch_id);
 
-  if (vehicle.status !== "suspended") {
-    const newStatus = (missing.length === 0 && limitInfo.hasActiveSubscription) ? "approved" : "pending";
+  if (
+    vehicle.status !== "suspended" &&
+    vehicle.status !== "rejected" &&
+    vehicle.status !== "deleted" &&
+    vehicle.status !== "archived"
+  ) {
+    const newStatus = limitInfo.hasActiveSubscription ? "approved" : "pending";
     if (vehicle.status !== newStatus) {
       await supabase.from("vehicles").update({ status: newStatus }).eq("id", vehicleId);
 
       // Vehicle approval and individual image approval are treated strictly independently.
-      // Changing vehicle completeness status must not overwrite independent image moderation decisions.
+      // Changing vehicle publication status must not overwrite independent image moderation decisions.
 
       // Create search index job since status changed
       await supabase.from("search_index_jobs").insert({
@@ -106,7 +106,7 @@ export async function syncVehicleCompletenessStatus(vehicleId: string, supabase:
         await processSearchIndexJobs();
       });
     } else if (newStatus === "approved") {
-      // Vehicle remains approved but images or details may have updated - ensure search index is refreshed
+      // Vehicle remains approved — ensure search index is refreshed (even with 0 images)
       await supabase.from("search_index_jobs").insert({
         vehicle_id: vehicleId,
         operation: "upsert",
@@ -294,7 +294,7 @@ export async function createVehicle(formData: FormData): Promise<VehicleActionRe
         return { success: false, error: "Invalid branch or organization" };
       }
 
-      let vehicleStatus = "pending";
+      let vehicleStatus = "approved";
       let isAiApproved = true;
       let aiReason = "";
       let aiSeverity = "medium";
@@ -469,9 +469,9 @@ export async function updateVehicle(formData: FormData): Promise<VehicleActionRe
     dailyDistanceLimitKm: formData.get("dailyDistanceLimitKm") || null,
     extraDistanceFeeAud: formData.get("extraDistanceFeeAud") || null,
     instantBook: formData.has("instantBook") ? (formData.get("instantBook") === "true" || formData.get("instantBook") === "on") : undefined,
-    vin: formData.get("vin") || undefined,
-    licensePlate: formData.get("licensePlate") || undefined,
-    color: formData.get("color") || undefined,
+    vin: formData.has("vin") ? (formData.get("vin") || null) : undefined,
+    licensePlate: formData.has("licensePlate") ? (formData.get("licensePlate") || null) : undefined,
+    color: formData.has("color") ? (formData.get("color") || null) : undefined,
     hourlyRateAud: formData.get("hourlyRateAud") || undefined,
     weeklyRateAud: formData.get("weeklyRateAud") || undefined,
     monthlyRateAud: formData.get("monthlyRateAud") || undefined,

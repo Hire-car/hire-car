@@ -157,7 +157,20 @@ export default function RootLayout({
         <Script id="sw-register" strategy="lazyOnload">
           {`
             if ('serviceWorker' in navigator) {
-              navigator.serviceWorker.register('/sw.js').catch(function(err) {
+              var hadController = Boolean(navigator.serviceWorker.controller);
+              navigator.serviceWorker.addEventListener('controllerchange', function() {
+                if (!hadController) return;
+                try {
+                  if (sessionStorage.getItem('hc_sw_reloaded') === '1') return;
+                  sessionStorage.setItem('hc_sw_reloaded', '1');
+                } catch (e) {}
+                window.location.reload();
+              });
+              navigator.serviceWorker.register('/sw.js', { updateViaCache: 'none' }).then(function(reg) {
+                if (reg && typeof reg.update === 'function') {
+                  reg.update().catch(function() {});
+                }
+              }).catch(function(err) {
                 console.log('SW registration failed:', err);
               });
             }

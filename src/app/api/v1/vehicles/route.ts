@@ -104,7 +104,7 @@ export async function POST(request: NextRequest) {
       transmission: input.transmission,
       category: input.category,
       price_per_day_aud: input.pricePerDayAud,
-      status: "pending",
+      status: "approved",
     })
     .select("id, slug, title, status")
     .single();

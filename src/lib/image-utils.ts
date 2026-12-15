@@ -32,7 +32,8 @@ export function getCategoryFallback(category?: string | null): string {
 
 /**
  * Normalize an external or pre-resolved vehicle image URL so stale Supabase
- * render URLs revert to canonical object URLs before `customImageLoader` runs.
+ * render URLs revert to canonical object URLs and crop/cover params are stripped
+ * before `customImageLoader` or any card/search consumer renders them.
  */
 export function normalizeVehicleImageUrl(rawUrl: string): string {
   const trimmed = rawUrl.trim();
@@ -40,23 +41,53 @@ export function normalizeVehicleImageUrl(rawUrl: string): string {
     return GENERIC_PLACEHOLDER;
   }
 
-  if (trimmed.includes("/storage/v1/render/image/public/")) {
-    try {
-      const url = new URL(trimmed);
+  if (
+    trimmed.includes("/storage/v1/object/sign/") ||
+    trimmed.includes("/storage/v1/object/authenticated/") ||
+    !/^https?:\/\//i.test(trimmed)
+  ) {
+    return trimmed;
+  }
+
+  try {
+    const url = new URL(trimmed);
+
+    if (
+      url.pathname.includes("/storage/v1/render/image/public/") ||
+      url.pathname.includes("/storage/v1/object/public/")
+    ) {
       url.pathname = url.pathname.replace(
         "/storage/v1/render/image/public/",
         "/storage/v1/object/public/",
       );
-      ["width", "height", "resize", "quality", "format", "fit"].forEach((param) => {
+      ["width", "height", "resize", "quality", "format", "fit", "crop"].forEach((param) => {
         url.searchParams.delete(param);
       });
       return url.href;
-    } catch {
-      return trimmed;
     }
-  }
 
-  return trimmed;
+    if (url.hostname.includes("images.unsplash.com")) {
+      const fit = url.searchParams.get("fit");
+      if (fit && fit !== "max") {
+        url.searchParams.set("fit", "max");
+      }
+      url.searchParams.delete("crop");
+      return url.href;
+    }
+
+    const resize = url.searchParams.get("resize");
+    if (resize && resize !== "contain") {
+      url.searchParams.set("resize", "contain");
+    }
+    const fit = url.searchParams.get("fit");
+    if (fit && fit !== "contain" && fit !== "scale-down") {
+      url.searchParams.set("fit", "contain");
+    }
+    url.searchParams.delete("crop");
+    return url.href;
+  } catch {
+    return trimmed;
+  }
 }
 
 /**

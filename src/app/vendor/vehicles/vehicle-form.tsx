@@ -622,9 +622,8 @@ export default function VehicleForm({
         <section className="rounded-xl border border-slate-200 bg-white shadow-sm overflow-hidden">
           <div className="bg-slate-50/50 px-6 py-4 border-b border-slate-100 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
             <h2 className="text-base font-semibold text-slate-900">Listing Description & Internal Data</h2>
-            <span className="text-xs font-semibold text-amber-700 bg-amber-100 px-2 py-1 rounded-md flex items-center gap-1">
-              <AlertCircle className="w-3.5 h-3.5" />
-              VIN, License Plate & Color are required to activate listing
+            <span className="text-xs font-medium text-slate-600 bg-slate-100 px-2.5 py-1 rounded-md">
+              Optional internal details — missing fields will not block activation
             </span>
           </div>
           <div className="p-6 grid gap-6 md:grid-cols-2">

@@ -3,7 +3,7 @@
  *
  * Caching strategies (see design.md "Service Worker Caching Strategy"):
  *   - Static assets (CSS, JS, fonts)      -> Cache-first (versioned, indefinite)
- *   - Homepage + listing pages            -> Stale-while-revalidate
+ *   - HTML navigations (/, /search, etc.) -> Network-first (prevents stale UI across deploys)
  *   - Images                              -> Cache-first with 7-day TTL
  *   - API calls                           -> Network-first
  *   - Navigation failure (offline)        -> Fallback to the /offline page
@@ -11,9 +11,9 @@
  * Validates: Requirements 10.1, 10.2, 10.3, 10.4
  */
 
-// Bump on asset changes to invalidate stale caches (e.g. the old placeholder
-// PWA icons) — the activate handler deletes caches that don't match.
-const VERSION = 'v4';
+// Bump on asset/HTML strategy changes to invalidate stale caches — the activate
+// handler deletes caches that don't match EXPECTED_CACHES.
+const VERSION = 'v5';
 const STATIC_CACHE = `hirecar-static-${VERSION}`;
 const PAGE_CACHE = `hirecar-pages-${VERSION}`;
 const IMAGE_CACHE = `hirecar-images-${VERSION}`;
@@ -27,9 +27,8 @@ const TIMESTAMP_HEADER = 'sw-cache-timestamp';
 // Route used as the offline fallback for navigation requests.
 const OFFLINE_URL = '/offline';
 
-// Assets to warm the caches with on install.
+// Assets to warm the caches with on install (exclude '/' HTML so old deploys are never pinned).
 const PRECACHE_URLS = [
-  '/',
   OFFLINE_URL,
   '/offline.html',
   '/manifest.json',
@@ -58,16 +57,6 @@ function isApiRequest(url) {
   return url.pathname.startsWith('/api/');
 }
 
-// Homepage and vehicle listing pages use stale-while-revalidate.
-function isHomeOrListing(url) {
-  return (
-    url.pathname === '/' ||
-    url.pathname.startsWith('/search') ||
-    url.pathname.startsWith('/locations') ||
-    url.pathname.startsWith('/cars')
-  );
-}
-
 // ---------------------------------------------------------------------------
 // Caching strategy implementations
 // ---------------------------------------------------------------------------
@@ -83,24 +72,6 @@ async function cacheFirst(request, cacheName) {
     cache.put(request, response.clone());
   }
   return response;
-}
-
-// Stale-while-revalidate: serve cache immediately while refreshing in the
-// background. Falls back to the network when nothing is cached yet.
-async function staleWhileRevalidate(request, cacheName) {
-  const cache = await caches.open(cacheName);
-  const cached = await cache.match(request);
-
-  const networkFetch = fetch(request)
-    .then((response) => {
-      if (response && response.ok) {
-        cache.put(request, response.clone());
-      }
-      return response;
-    })
-    .catch(() => undefined);
-
-  return cached || (await networkFetch);
 }
 
 // Network-first: try the network, fall back to cache on failure.
@@ -214,25 +185,19 @@ self.addEventListener('fetch', (event) => {
   const sameOrigin = url.origin === self.location.origin;
   if (!sameOrigin) return;
 
+  // Never intercept /sw.js so browser update checks always hit the network.
+  if (url.pathname === '/sw.js') return;
+
   // API calls: network-first.
   if (sameOrigin && isApiRequest(url)) {
     event.respondWith(networkFirst(request, PAGE_CACHE));
     return;
   }
 
-  // Navigation requests (HTML pages).
+  // Navigation requests (HTML pages): always network-first so new deploys
+  // and fresh listings never serve stale cached HTML snapshots.
   if (request.mode === 'navigate') {
-    if (sameOrigin && isHomeOrListing(url)) {
-      // Homepage + listing pages: stale-while-revalidate with offline fallback.
-      event.respondWith(
-        staleWhileRevalidate(request, PAGE_CACHE).then(
-          (response) => response || offlineFallback()
-        )
-      );
-    } else {
-      // Other pages: network-first, fall back to offline page.
-      event.respondWith(networkFirst(request, PAGE_CACHE).catch(offlineFallback));
-    }
+    event.respondWith(networkFirst(request, PAGE_CACHE).catch(offlineFallback));
     return;
   }
 

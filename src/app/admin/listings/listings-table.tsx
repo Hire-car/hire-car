@@ -33,6 +33,7 @@ import {
 } from "@/components/ui/dialog";
 import { formatAustralianDate } from "@/lib/date-utils";
 import {
+  approveSuspendedVehiclesAction,
   updateVehicleStatusAction,
   softDeleteVehicleAction,
 } from "../lifecycle-actions";
@@ -85,6 +86,8 @@ export function AdminListingsTable({ data, statusFilter }: AdminListingsTablePro
   const router = useRouter();
   const [search, setSearch] = useState("");
   const [busyVehicleId, setBusyVehicleId] = useState<string | null>(null);
+  const [isBatchApproving, setIsBatchApproving] = useState(false);
+  const [confirmBatchApprove, setConfirmBatchApprove] = useState(false);
   const [, startTransition] = useTransition();
   const [pendingDelete, setPendingDelete] = useState<ListingRow | null>(null);
 
@@ -140,19 +143,58 @@ export function AdminListingsTable({ data, statusFilter }: AdminListingsTablePro
     }
   };
 
+  const suspendedVisibleRows = useMemo(
+    () => filteredData.filter((row) => row.status === "suspended"),
+    [filteredData],
+  );
+
+  const handleConfirmBatchApprove = async () => {
+    if (suspendedVisibleRows.length === 0) return;
+    setIsBatchApproving(true);
+    try {
+      const res = await approveSuspendedVehiclesAction(suspendedVisibleRows.map((row) => row.id));
+      if (res.success) {
+        toast.success(res.message);
+        setConfirmBatchApprove(false);
+        startTransition(() => router.refresh());
+      } else {
+        toast.error(res.message);
+      }
+    } catch {
+      toast.error("Failed to approve suspended listings.");
+    } finally {
+      setIsBatchApproving(false);
+    }
+  };
+
   return (
     <div className="space-y-4">
-      {/* Search Filter */}
-      <div className="relative max-w-sm">
-        <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
-        <input
-          type="search"
-          aria-label="Search vehicle listings"
-          placeholder="Search by vehicle, vendor, branch, or city..."
-          value={search}
-          onChange={(e) => setSearch(e.target.value)}
-          className="w-full rounded-lg border border-border bg-background pl-10 pr-4 py-2 text-sm text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-primary/50"
-        />
+      {/* Search Filter & Batch Suspended Approval */}
+      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+        <div className="relative max-w-sm flex-1">
+          <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
+          <input
+            type="search"
+            aria-label="Search vehicle listings"
+            placeholder="Search by vehicle, vendor, branch, or city..."
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            className="w-full rounded-lg border border-border bg-background pl-10 pr-4 py-2 text-sm text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-primary/50"
+          />
+        </div>
+
+        {statusFilter === "suspended" && suspendedVisibleRows.length > 0 && (
+          <Button
+            type="button"
+            variant="default"
+            disabled={isBatchApproving}
+            onClick={() => setConfirmBatchApprove(true)}
+            className="shrink-0"
+          >
+            <CheckCircle2 className="h-4 w-4 mr-1.5" />
+            Approve Filtered Suspended ({suspendedVisibleRows.length})
+          </Button>
+        )}
       </div>
 
       {filteredData.length === 0 ? (
@@ -282,6 +324,39 @@ export function AdminListingsTable({ data, statusFilter }: AdminListingsTablePro
           </table>
         </div>
       )}
+
+      {/* Batch Approve Suspended Confirmation Dialog */}
+      <Dialog
+        open={confirmBatchApprove}
+        onOpenChange={(open) => {
+          if (!open) setConfirmBatchApprove(false);
+        }}
+      >
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle>Approve Suspended Vehicle Listings</DialogTitle>
+            <DialogDescription>
+              This activates <strong>{suspendedVisibleRows.length}</strong> currently visible suspended listing(s), promotes approved images to public storage, indexes them into search, and records admin audit logs.
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter className="gap-2 sm:justify-end">
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => setConfirmBatchApprove(false)}
+            >
+              Cancel
+            </Button>
+            <Button
+              type="button"
+              disabled={isBatchApproving}
+              onClick={handleConfirmBatchApprove}
+            >
+              Confirm Approve ({suspendedVisibleRows.length})
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
       {/* Soft-Delete Confirmation Dialog */}
       <Dialog

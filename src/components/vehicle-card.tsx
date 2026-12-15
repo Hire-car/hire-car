@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { VehicleImage } from "@/components/vehicle-image";
-import { MapPin, ArrowRight, CalendarDays } from "lucide-react";
+import { MapPin, ArrowRight, CalendarDays, Check } from "lucide-react";
 import { Card, CardContent } from "@/components/ui/card";
 import { SavedVehicleButton } from "@/components/saved-vehicle-button";
 import type { Vehicle } from "@/lib/types";
@@ -45,6 +45,7 @@ export function VehicleCard({
     ? vehicle.offerPriceAud!
     : vehicle.pricePerDayAud;
   const hasWeeklyRate = isValidRate(vehicle.weeklyRateAud);
+  const showNoHiddenFeesBadge = vehicle.noHiddenFees === true;
   const detailHref = `/cars/${vehicle.slug}${enquiryQuery}`;
   const availabilityHref = `/cars/${vehicle.slug}${enquiryQuery}#enquiry-section`;
 
@@ -239,6 +240,18 @@ export function VehicleCard({
                 <span className="truncate">{locationLabel}</span>
               </div>
             )}
+
+            {showNoHiddenFeesBadge && (
+              <div>
+                <span
+                  data-testid="no-hidden-fees-badge"
+                  className="inline-flex items-center gap-1 rounded-md bg-emerald-50 border border-emerald-200/80 px-2 py-0.5 text-[11px] font-semibold text-emerald-700"
+                >
+                  <Check className="h-3 w-3 shrink-0" strokeWidth={2.5} aria-hidden="true" />
+                  No hidden fees
+                </span>
+              </div>
+            )}
           </div>
 
           <div className="flex items-center justify-end pt-1">
@@ -360,11 +373,22 @@ export function VehicleCard({
         </Link>
 
         {/* Branch Suburb & State */}
-        <div className="mt-1.5 mb-3.5 flex items-center gap-1.5 text-xs sm:text-[13px] text-slate-600 min-w-0">
-          <MapPin className="h-3.5 w-3.5 text-slate-500 shrink-0" aria-hidden="true" />
-          <span className="truncate font-medium">
-            {locationLabel || "Australia"}
-          </span>
+        <div className="mt-1.5 mb-3.5 flex items-center justify-between gap-2 text-xs sm:text-[13px] text-slate-600 min-w-0">
+          <div className="flex items-center gap-1.5 min-w-0">
+            <MapPin className="h-3.5 w-3.5 text-slate-500 shrink-0" aria-hidden="true" />
+            <span className="truncate font-medium">
+              {locationLabel || "Australia"}
+            </span>
+          </div>
+          {showNoHiddenFeesBadge && (
+            <span
+              data-testid="no-hidden-fees-badge"
+              className="inline-flex items-center gap-1 rounded-md bg-emerald-50 border border-emerald-200/80 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-700 shrink-0 whitespace-nowrap"
+            >
+              <Check className="h-2.5 w-2.5 shrink-0" strokeWidth={2.5} aria-hidden="true" />
+              No hidden fees
+            </span>
+          )}
         </div>
 
         {/* Prominent Orange Check Availability CTA */}

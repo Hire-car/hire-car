@@ -1,8 +1,11 @@
 import { NextResponse, type NextRequest } from "next/server";
+import { revalidatePath } from "next/cache";
+import { safeRevalidateTag } from "@/lib/cache/safe-cache";
 import { readJsonBody } from "@/lib/api/request";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { invalidatePseoForVehicle } from "@/lib/seo/vehicle-invalidation";
 import { requireApiAdmin } from "@/lib/security/auth";
+import { processSearchIndexJobs } from "@/lib/search/typesense";
 import { moderationSchema } from "@/lib/validation/schemas";
 import {
   buildModerationUpdate,
@@ -65,14 +68,17 @@ export async function POST(request: NextRequest) {
 
       // For vehicles, trigger search index update
       if (resourceType === "vehicle") {
-        await supabase.from("search_index_jobs").insert({
-          vehicle_id: resourceId,
-          operation: action === "approve" || action === "restore" ? "upsert" : "delete",
-          status: "pending",
-        });
-        if (action === "approve" || action === "restore") {
-          await invalidatePseoForVehicle(supabase, resourceId);
-        }
+        await supabase
+          .from("search_index_jobs")
+          .insert({
+            vehicle_id: resourceId,
+            operation: action === "approve" || action === "restore" ? "upsert" : "delete",
+            status: "pending",
+          })
+          .then(async () => {
+            await processSearchIndexJobs().catch(() => {});
+          });
+        await invalidatePseoForVehicle(supabase, resourceId);
         if (action === "approve") {
           // Fetch vehicle details and vendor email
           const { data: v } = await supabase
@@ -158,6 +164,17 @@ export async function POST(request: NextRequest) {
     resource_id: resourceId,
     metadata: { reason, previous_action: action },
   });
+
+  revalidatePath("/admin");
+  revalidatePath("/search");
+  revalidatePath("/");
+  revalidatePath("/vendors");
+  revalidatePath("/vendors/[slug]", "page");
+  safeRevalidateTag("vehicles");
+  safeRevalidateTag("public");
+  safeRevalidateTag("featured");
+  safeRevalidateTag("stats");
+  safeRevalidateTag("vendors");
 
   return NextResponse.json({ ok: true, resourceType, resourceId, action });
 }

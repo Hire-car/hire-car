@@ -38,16 +38,20 @@ export default function customImageLoader({
         url.searchParams.set("width", width.toString());
         url.searchParams.set("resize", "contain");
         url.searchParams.delete("fit");
+        url.searchParams.delete("crop");
         if (quality) url.searchParams.set("quality", quality.toString());
         return url.href;
       }
 
-      if (url.pathname.includes("/storage/v1/render/image/public/")) {
+      if (
+        url.pathname.includes("/storage/v1/render/image/public/") ||
+        url.searchParams.size > 0
+      ) {
         url.pathname = url.pathname.replace(
           "/storage/v1/render/image/public/",
           "/storage/v1/object/public/"
         );
-        ["width", "height", "resize", "quality", "format", "fit"].forEach((param) => {
+        ["width", "height", "resize", "quality", "format", "fit", "crop"].forEach((param) => {
           url.searchParams.delete(param);
         });
         return url.href;
