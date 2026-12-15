@@ -7,78 +7,10 @@ import {
   Check, X, Zap, ArrowRight, Star, Shield, Headphones,
   Building2, Globe, Sparkles, ChevronDown
 } from "lucide-react";
+import { PRICING_PLANS, getPlanChecklistItems } from "@/lib/billing/plan-catalog";
+import { PlanLeadsHighlight } from "@/components/billing/plan-leads-highlight";
 
-const PLANS = [
-  {
-    code: "starter",
-    name: "Starter",
-    monthlyPrice: 20,
-    annualPrice: 216,
-    vehicles: 5,
-    leadsPerMonth: 0,
-    highlight: false,
-    badge: null,
-    cta: "Start listing",
-    description: "Perfect for small local operators just getting started.",
-    features: {
-      listings: "5 vehicles",
-      branches: "1 branch",
-      leads: true,
-      realtime: false,
-      analytics: "Basic",
-      support: "Email",
-      api: false,
-      bulk: false,
-      featured: false,
-    },
-  },
-  {
-    code: "growth",
-    name: "Growth",
-    monthlyPrice: 49,
-    annualPrice: 529,
-    vehicles: 20,
-    leadsPerMonth: 10,
-    highlight: true,
-    badge: "Most Popular",
-    cta: "Start listing",
-    description: "For growing rental shops expanding to multiple locations.",
-    features: {
-      listings: "20 vehicles",
-      branches: "3 branches",
-      leads: true,
-      realtime: true,
-      analytics: "Advanced",
-      support: "Priority email + Phone",
-      api: false,
-      bulk: false,
-      featured: false,
-    },
-  },
-  {
-    code: "pro",
-    name: "Pro",
-    monthlyPrice: 99,
-    annualPrice: 1069,
-    vehicles: 50,
-    leadsPerMonth: 25,
-    highlight: false,
-    badge: "Best Value",
-    cta: "Start listing",
-    description: "For established fleets needing full platform access.",
-    features: {
-      listings: "50 vehicles",
-      branches: "Unlimited",
-      leads: true,
-      realtime: true,
-      analytics: "Full + exports",
-      support: "Dedicated Phone, Priority Email, Account Manager, Same-Day Response",
-      api: true,
-      bulk: true,
-      featured: true,
-    },
-  },
-];
+const PLANS = PRICING_PLANS;
 
 const FEATURE_ROWS = [
   { key: "listings", label: "Vehicle listings" },
@@ -243,69 +175,41 @@ export function PricingContent() {
                       )}
                     </div>
 
-                    <ul className="space-y-4 mb-10 flex-1">
-                      <li className="flex items-center gap-3 text-sm font-medium text-slate-700">
-                        <span className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-xs font-bold ${
-                          plan.highlight ? "bg-orange-100 text-[#ea580c]" : "bg-emerald-50 text-emerald-600"
-                        }`}>
-                          ✓
-                        </span>
-                        {plan.features.listings}
-                      </li>
-                      <li className="flex items-center gap-3 text-sm font-medium text-slate-700">
-                        <span className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-xs font-bold ${
-                          plan.highlight ? "bg-orange-100 text-[#ea580c]" : "bg-emerald-50 text-emerald-600"
-                        }`}>
-                          ✓
-                        </span>
-                        {plan.features.branches === "Unlimited" ? "Unlimited branches" : plan.features.branches}
-                      </li>
-                      {plan.leadsPerMonth > 0 && (
-                        <li
-                          data-testid={`plan-leads-item-${plan.code}`}
-                          className={`flex items-center gap-3 rounded-xl border px-3 py-2 text-sm font-bold ${
-                            plan.code === "pro"
-                              ? "border-blue-200/80 bg-blue-50 text-blue-700"
-                              : "border-orange-200/80 bg-orange-50 text-orange-700"
-                          }`}
-                        >
-                          <span
-                            className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full ${
-                              plan.code === "pro"
-                                ? "bg-blue-100 text-blue-600"
-                                : "bg-orange-100 text-orange-600"
-                            }`}
-                          >
-                            {plan.code === "pro" ? (
-                              <Star className="h-3.5 w-3.5 fill-current" />
-                            ) : (
-                              <Sparkles className="h-3.5 w-3.5" />
-                            )}
-                          </span>
-                          {plan.leadsPerMonth} leads / month
-                        </li>
-                      )}
-                      {[
-                        { text: "Lead email notifications", included: true },
-                        { text: "Real-time lead alerts", included: plan.features.realtime },
-                        { text: plan.features.analytics === "Full + exports" ? "Full analytics + exports" : `${plan.features.analytics} analytics`, included: true },
-                        { text: "Featured placement eligibility", included: plan.features.featured },
-                        { text: "Bulk vehicle upload", included: plan.features.bulk },
-                        { text: "API access", included: plan.features.api },
-                        { text: plan.code === "pro" ? plan.features.support : `${plan.features.support} support`, included: true },
-                      ].map((feat, i) => (
-                        <li key={i} className={`flex items-center gap-3 text-sm font-medium ${feat.included ? "text-slate-700" : "text-slate-400"}`}>
-                          <span className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-xs font-bold ${
-                            feat.included
-                              ? plan.highlight ? "bg-orange-100 text-[#ea580c]" : "bg-emerald-50 text-emerald-600"
-                              : "bg-slate-100 text-slate-400"
-                          }`}>
-                            {feat.included ? "✓" : <X className="h-3 w-3" />}
-                          </span>
-                          {feat.text}
-                        </li>
-                      ))}
-                    </ul>
+                    {(() => {
+                      const { topItems, remainingItems } = getPlanChecklistItems(plan);
+                      return (
+                        <ul className="space-y-4 mb-10 flex-1">
+                          {topItems.map((item) => (
+                            <li key={item.text} className="flex items-center gap-3 text-sm font-medium text-slate-700">
+                              <span className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-xs font-bold ${
+                                plan.highlight ? "bg-orange-100 text-[#ea580c]" : "bg-emerald-50 text-emerald-600"
+                              }`}>
+                                ✓
+                              </span>
+                              {item.text}
+                            </li>
+                          ))}
+                          <PlanLeadsHighlight
+                            planCode={plan.code}
+                            leadsPerMonth={plan.leadsPerMonth}
+                            asListItem
+                            testId={`plan-leads-item-${plan.code}`}
+                          />
+                          {remainingItems.map((feat, i) => (
+                            <li key={i} className={`flex items-center gap-3 text-sm font-medium ${feat.included ? "text-slate-700" : "text-slate-400"}`}>
+                              <span className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-xs font-bold ${
+                                feat.included
+                                  ? plan.highlight ? "bg-orange-100 text-[#ea580c]" : "bg-emerald-50 text-emerald-600"
+                                  : "bg-slate-100 text-slate-400"
+                              }`}>
+                                {feat.included ? "✓" : <X className="h-3 w-3" />}
+                              </span>
+                              {feat.text}
+                            </li>
+                          ))}
+                        </ul>
+                      );
+                    })()}
 
                     <div className="mt-auto">
                       <Link

@@ -14,43 +14,17 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import {
   CheckCircle, Clock, AlertTriangle, Zap,
   ArrowRight, Building2, Package, TrendingUp, Shield,
-  FileText, Download
+  FileText, Download, Star, X
 } from "lucide-react";
+import { PRICING_PLANS, getPlanChecklistItems } from "@/lib/billing/plan-catalog";
+import { PlanLeadsHighlight } from "@/components/billing/plan-leads-highlight";
 import { PortalForm, CheckoutForm } from "./_components/billing-forms";
 
 export const metadata = {
   title: "Billing",
 };
 
-const PLANS = [
-  {
-    code: "starter",
-    name: "Starter",
-    price: { monthly: 20, annual: 216 },
-    vehicles: 5,
-    color: "border-slate-200",
-    badge: null,
-    features: ["5 vehicle listings", "Vendor profile page", "Inquiry form leads", "Email lead notifications", "Email support"],
-  },
-  {
-    code: "growth",
-    name: "Growth",
-    price: { monthly: 49, annual: 529 },
-    vehicles: 20,
-    color: "border-amber-400",
-    badge: "Most Popular",
-    features: ["20 vehicle listings", "WhatsApp click button", "Phone click tracking", "Analytics dashboard", "Priority email + Phone support"],
-  },
-  {
-    code: "pro",
-    name: "Pro",
-    price: { monthly: 99, annual: 1069 },
-    vehicles: 50,
-    color: "border-slate-200",
-    badge: null,
-    features: ["50 vehicle listings", "All Growth features", "Featured placement", "AI SEO content", "Dedicated Phone, Priority Email, Account Manager, Same-Day Response"],
-  },
-] as const;
+const PLANS = PRICING_PLANS;
 
 const STATUS_CONFIG = {
   active: { label: "Active", icon: CheckCircle, cls: "bg-emerald-100 text-emerald-700 border-emerald-200" },
@@ -156,8 +130,8 @@ export default async function VendorBillingPage(props: {
 
   const periodEnd = effectivePlan.currentPeriodEnd
     ? new Date(effectivePlan.currentPeriodEnd).toLocaleDateString("en-AU", {
-        day: "numeric", month: "long", year: "numeric",
-      })
+      day: "numeric", month: "long", year: "numeric",
+    })
     : null;
 
   return (
@@ -316,9 +290,8 @@ export default async function VendorBillingPage(props: {
                 </div>
                 <div className="h-3 rounded-full bg-slate-100 overflow-hidden">
                   <div
-                    className={`h-3 rounded-full transition-all duration-700 ${
-                      usagePercent > 85 ? "bg-red-500" : usagePercent > 60 ? "bg-amber-500" : "bg-emerald-500"
-                    }`}
+                    className={`h-3 rounded-full transition-all duration-700 ${usagePercent > 85 ? "bg-red-500" : usagePercent > 60 ? "bg-amber-500" : "bg-emerald-500"
+                      }`}
                     style={{ width: effectivePlan.vehicleLimit ? `${usagePercent}%` : "0%" }}
                   />
                 </div>
@@ -350,19 +323,35 @@ export default async function VendorBillingPage(props: {
               )}
 
               {/* Features */}
-              {effectivePlan.planCode && (
-                <div className="pt-4 border-t border-slate-100">
-                  <p className="text-xs font-semibold uppercase tracking-widest text-slate-400 mb-3">Plan Includes</p>
-                  <div className="grid grid-cols-2 gap-2">
-                    {(PLANS.find(p => p.code === effectivePlan.planCode)?.features ?? []).map((feature) => (
-                      <div key={feature} className="flex items-center gap-2 text-sm text-slate-600">
-                        <span className="flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-emerald-100 text-xs text-emerald-600">✓</span>
-                        {feature}
-                      </div>
-                    ))}
+              {effectivePlan.planCode && (() => {
+                const activePlanConfig = PLANS.find((p) => p.code === effectivePlan.planCode);
+                if (!activePlanConfig) return null;
+                const { topItems, remainingItems } = getPlanChecklistItems(activePlanConfig);
+                const includedFeatures = [...topItems, ...remainingItems].filter((f) => f.included);
+                return (
+                  <div data-testid="billing-current-plan-includes" className="pt-4 border-t border-slate-100">
+                    <p className="text-xs font-semibold uppercase tracking-widest text-slate-400 mb-3">Plan Includes</p>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                      {activePlanConfig.leadsPerMonth > 0 && (
+                        <div className="sm:col-span-2">
+                          <PlanLeadsHighlight
+                            planCode={activePlanConfig.code}
+                            leadsPerMonth={activePlanConfig.leadsPerMonth}
+                            compact
+                            testId={`billing-current-leads-${activePlanConfig.code}`}
+                          />
+                        </div>
+                      )}
+                      {includedFeatures.map((feature) => (
+                        <div key={feature.text} className="flex items-center gap-2 text-sm text-slate-600">
+                          <span className="flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-emerald-100 text-xs text-emerald-600">✓</span>
+                          {feature.text}
+                        </div>
+                      ))}
+                    </div>
                   </div>
-                </div>
-              )}
+                );
+              })()}
             </div>
           ) : (
             <div className="rounded-xl bg-amber-50 border border-amber-200 p-5">
@@ -407,112 +396,209 @@ export default async function VendorBillingPage(props: {
 
       {/* Plan Picker */}
       <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
-        <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between mb-6">
+        <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between mb-8">
           <div>
-            <h2 className="text-lg font-bold text-slate-900">
-              {hasActivePlan ? "Upgrade Your Plan" : "Choose a Plan"}
+            <h2 className="text-xl font-bold text-slate-900">
+              {hasActivePlan ? "Compare & Upgrade Plans" : "Choose a Plan"}
             </h2>
-
+            <p className="mt-1 text-sm text-slate-500">
+              Simple, transparent pricing. Switch plans or save 10% with annual billing.
+            </p>
           </div>
-          <div className="flex items-center gap-3 bg-slate-100 p-1 rounded-xl">
-            <Link 
-              href="?interval=monthly" 
-              className={`px-4 py-1.5 rounded-lg text-sm font-semibold transition-all ${interval === "monthly" ? "bg-white text-slate-900 shadow-sm" : "text-slate-500 hover:text-slate-700"}`}
+          <div className="inline-flex items-center gap-1.5 rounded-full bg-slate-100 p-1.5 border border-slate-200/60 shadow-inner self-start sm:self-auto">
+            <Link
+              href="?interval=monthly"
+              className={`rounded-full px-5 py-2 text-sm font-bold transition-all ${
+                interval === "monthly" ? "bg-white text-slate-900 shadow-sm" : "text-slate-500 hover:text-slate-900"
+              }`}
             >
               Monthly
             </Link>
-            <Link 
-              href="?interval=annual" 
-              className={`px-4 py-1.5 rounded-lg text-sm font-semibold transition-all ${interval === "annual" ? "bg-white text-slate-900 shadow-sm" : "text-slate-500 hover:text-slate-700"}`}
+            <Link
+              href="?interval=annual"
+              className={`rounded-full px-5 py-2 text-sm font-bold transition-all flex items-center gap-2 ${
+                interval === "annual" ? "bg-white text-slate-900 shadow-sm" : "text-slate-500 hover:text-slate-900"
+              }`}
             >
-              Annual (-10%)
+              Annual
+              <span className="rounded-full bg-emerald-100 px-2.5 py-0.5 text-[10px] font-black text-emerald-700">
+                Save 10%
+              </span>
             </Link>
           </div>
         </div>
 
-        <div className="grid gap-4 md:grid-cols-3">
-          {PLANS.map((p) => {
-            const isCurrent = Boolean(hasActivePlan && effectivePlan.planCode === p.code);
-            const isPopular = p.badge === "Most Popular";
+        <div className="grid gap-6 md:grid-cols-3 pt-3">
+          {(() => {
+            const currentPlanIndex = hasActivePlan
+              ? PLANS.findIndex((plan) => plan.code === effectivePlan.planCode)
+              : -1;
 
-            return (
-              <div
-                key={p.code}
-                className={`relative rounded-2xl border-2 p-6 transition-all ${
-                  isCurrent
-                    ? "border-slate-950 bg-slate-950 text-white"
-                    : isPopular
-                      ? "border-amber-400 bg-gradient-to-br from-amber-50 to-orange-50"
-                      : "border-slate-200 bg-white hover:border-slate-300"
-                }`}
-              >
-                <div className="absolute -top-3 left-1/2 -translate-x-1/2 flex flex-col items-center gap-1">
-                  {p.badge && !isCurrent && (
-                    <span className="inline-flex items-center rounded-full bg-amber-500 px-3 py-0.5 text-xs font-bold text-white shadow-sm whitespace-nowrap">
-                      {p.badge}
-                    </span>
+            return PLANS.map((p, planIndex) => {
+              const isCurrent = Boolean(hasActivePlan && effectivePlan.planCode === p.code);
+              const isPopular = p.highlight;
+              const isUpgrade = currentPlanIndex > -1 && planIndex > currentPlanIndex;
+              const price = interval === "annual" ? p.annualPrice : p.monthlyPrice;
+              const { topItems, remainingItems } = getPlanChecklistItems(p);
+              const ctaText = hasActivePlan
+                ? isUpgrade
+                  ? `Upgrade to ${p.name}`
+                  : `Switch to ${p.name}`
+                : "Start listing";
+              const ctaButtonClassName = `w-full rounded-full py-3.5 text-sm font-bold transition-all flex items-center justify-center gap-2 ${
+                isPopular
+                  ? "bg-gradient-to-r from-[#ea580c] to-amber-500 text-white hover:shadow-lg hover:shadow-orange-500/30"
+                  : "bg-slate-900 text-white hover:bg-slate-800"
+              }`;
+
+              return (
+                <div
+                  key={p.code}
+                  data-testid={`billing-plan-card-${p.code}`}
+                  className={`relative rounded-[2rem] border-2 p-7 transition-all duration-300 flex flex-col bg-white ${
+                    isCurrent
+                      ? "border-emerald-500 ring-2 ring-emerald-500/20 shadow-xl shadow-emerald-500/10"
+                      : isPopular
+                        ? "border-[#ea580c] shadow-2xl shadow-orange-500/10"
+                        : "border-slate-100 shadow-lg shadow-slate-200/40 hover:shadow-xl"
+                  }`}
+                >
+                  {(p.badge || isCurrent) && (
+                    <div className="absolute -top-4 left-1/2 -translate-x-1/2 flex items-center gap-1.5 whitespace-nowrap">
+                      {p.badge && (
+                        <span
+                          className={`inline-flex items-center gap-1.5 rounded-full px-3.5 py-1 text-xs font-black tracking-wide uppercase shadow-md ${
+                            isPopular
+                              ? "bg-gradient-to-r from-orange-600 to-amber-500 text-white"
+                              : "bg-slate-900 text-white"
+                          }`}
+                        >
+                          <Star className="h-3.5 w-3.5" />
+                          {p.badge}
+                        </span>
+                      )}
+                      {isCurrent && (
+                        <span
+                          data-testid={`billing-current-badge-${p.code}`}
+                          className="inline-flex items-center gap-1 rounded-full bg-emerald-600 px-3.5 py-1 text-xs font-black tracking-wide uppercase text-white shadow-md"
+                        >
+                          <CheckCircle className="h-3.5 w-3.5" />
+                          Current plan
+                        </span>
+                      )}
+                    </div>
                   )}
-                  {isCurrent && (
-                    <span className="inline-flex items-center gap-1 rounded-full bg-slate-950 border-2 border-emerald-400 px-3 py-0.5 text-xs font-bold text-emerald-400 whitespace-nowrap">
-                      <CheckCircle className="h-3 w-3" /> Current plan
-                    </span>
-                  )}
-                </div>
 
-                <div className="mb-4">
-                  <h3 className={`text-lg font-bold ${isCurrent ? "text-white" : "text-slate-900"}`}>
-                    {p.name}
-                  </h3>
-                  <div className="flex items-baseline gap-1 mt-1">
-                    <span className={`text-3xl font-black ${isCurrent ? "text-white" : "text-slate-900"}`}>
-                      ${interval === "annual" ? p.price.annual : p.price.monthly}
-                    </span>
-                    <span className={`text-sm ${isCurrent ? "text-slate-400" : "text-slate-500"}`}>/{interval === "annual" ? "year" : "month"}</span>
+                  <div className="flex flex-col flex-1">
+                    <div className="mb-6">
+                      <h3 className="text-2xl font-black text-slate-900">{p.name}</h3>
+                      <p className="mt-2 text-sm text-slate-500 font-medium">{p.description}</p>
+
+                      <div className="mt-5 flex items-baseline gap-1">
+                        <span className="text-5xl font-black text-slate-900 tracking-tight">
+                          ${price}
+                        </span>
+                        <span className="text-slate-500 font-medium">
+                          /{interval === "annual" ? "year" : "month"}
+                        </span>
+                      </div>
+
+                      {interval === "annual" ? (
+                        <div className="mt-2 space-y-1">
+                          <p className="text-xs text-slate-500 font-medium">
+                            ${Math.round(p.annualPrice / 12)}/month effective
+                          </p>
+                          <p className="text-xs text-emerald-600 font-bold bg-emerald-50 inline-block px-2 py-1 rounded-md">
+                            Save ${p.monthlyPrice * 12 - p.annualPrice}/year vs monthly
+                          </p>
+                        </div>
+                      ) : (
+                        <p className="mt-2 text-xs text-transparent bg-transparent inline-block px-2 py-1 rounded-md select-none">
+                          &nbsp;
+                        </p>
+                      )}
+                    </div>
+
+                    <ul className="space-y-3 mb-8 flex-1">
+                      {topItems.map((item) => (
+                        <li
+                          key={item.text}
+                          className="flex items-center gap-3 text-sm font-medium text-slate-700"
+                        >
+                          <span
+                            className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-xs font-bold ${
+                              isPopular ? "bg-orange-100 text-[#ea580c]" : "bg-emerald-50 text-emerald-600"
+                            }`}
+                          >
+                            ✓
+                          </span>
+                          {item.text}
+                        </li>
+                      ))}
+
+                      <PlanLeadsHighlight
+                        planCode={p.code}
+                        leadsPerMonth={p.leadsPerMonth}
+                        asListItem
+                        testId={`billing-plan-leads-${p.code}`}
+                      />
+
+                      {remainingItems.map((feat) => (
+                        <li
+                          key={feat.text}
+                          className={`flex items-center gap-3 text-sm font-medium ${
+                            feat.included ? "text-slate-700" : "text-slate-400"
+                          }`}
+                        >
+                          <span
+                            className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-xs font-bold ${
+                              feat.included
+                                ? isPopular
+                                  ? "bg-orange-100 text-[#ea580c]"
+                                  : "bg-emerald-50 text-emerald-600"
+                                : "bg-slate-100 text-slate-400"
+                            }`}
+                          >
+                            {feat.included ? "✓" : <X className="h-3 w-3" />}
+                          </span>
+                          {feat.text}
+                        </li>
+                      ))}
+                    </ul>
+
+                    <div className="mt-auto">
+                      {isCurrent ? (
+                        <div className="w-full rounded-full py-3.5 text-sm font-bold bg-emerald-50 border border-emerald-200 text-emerald-800 flex items-center justify-center gap-2">
+                          <CheckCircle className="h-4 w-4 text-emerald-600" />
+                          Current plan
+                        </div>
+                      ) : hasActivePlan && hasStripeManagement && effectivePlan.stripeCustomerId ? (
+                        <PortalForm
+                          organizationId={organization.id}
+                          stripeCustomerId={effectivePlan.stripeCustomerId}
+                          className="w-full"
+                          buttonClassName={ctaButtonClassName}
+                          buttonText={ctaText}
+                        />
+                      ) : (
+                        <CheckoutForm
+                          plan={p.code}
+                          interval={interval}
+                          organizationId={organization.id}
+                          isPopular={isPopular}
+                          buttonClassName={ctaButtonClassName}
+                          buttonText={ctaText}
+                        />
+                      )}
+                      <p className="mt-3 text-center text-xs font-medium text-slate-400">
+                        Secure checkout via Stripe
+                      </p>
+                    </div>
                   </div>
-                  <p className={`text-sm mt-1 ${isCurrent ? "text-slate-300" : "text-slate-500"}`}>
-                    Up to {p.vehicles} vehicles
-                  </p>
                 </div>
-
-                <ul className="space-y-2 mb-6">
-                  {p.features.map((f) => (
-                    <li key={f} className={`flex items-center gap-2 text-sm ${isCurrent ? "text-slate-200" : "text-slate-600"}`}>
-                      <span className={`flex h-4 w-4 shrink-0 items-center justify-center rounded-full text-xs ${isCurrent ? "bg-white/20 text-white" : "bg-emerald-100 text-emerald-600"}`}>
-                        ✓
-                      </span>
-                      {f}
-                    </li>
-                  ))}
-                </ul>
-
-                {isCurrent ? (
-                  <div className={`rounded-xl py-2.5 text-center text-sm font-semibold bg-white/10 text-white`}>
-                    Your current plan
-                  </div>
-                ) : hasActivePlan && hasStripeManagement && effectivePlan.stripeCustomerId ? (
-                  <PortalForm
-                    organizationId={organization.id}
-                    stripeCustomerId={effectivePlan.stripeCustomerId}
-                    className="w-full"
-                    buttonClassName={`w-full rounded-xl py-2.5 text-sm font-semibold transition-all flex items-center justify-center gap-2 ${
-                      isPopular
-                        ? "bg-amber-500 text-white hover:bg-amber-600 shadow-sm"
-                        : "bg-slate-950 text-white hover:bg-slate-800"
-                    }`}
-                    buttonText={`Switch to ${p.name}`}
-                  />
-                ) : (
-                  <CheckoutForm
-                    plan={p.code}
-                    interval={interval}
-                    organizationId={organization.id}
-                    isPopular={isPopular}
-                    buttonText={`Start ${p.name}`}
-                  />
-                )}
-              </div>
-            );
-          })}
+              );
+            });
+          })()}
         </div>
 
         {/* Enterprise callout */}
@@ -561,9 +647,8 @@ export default async function VendorBillingPage(props: {
                   </div>
                 </div>
                 <div className="flex items-center gap-3">
-                  <span className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-semibold ${
-                    invoice.status === "paid" ? "bg-emerald-100 text-emerald-700" : "bg-slate-100 text-slate-700"
-                  }`}>
+                  <span className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-semibold ${invoice.status === "paid" ? "bg-emerald-100 text-emerald-700" : "bg-slate-100 text-slate-700"
+                    }`}>
                     {invoice.status.toUpperCase()}
                   </span>
                   {invoice.hosted_invoice_url && (
