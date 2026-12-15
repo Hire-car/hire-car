@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { StarRating } from "./star-rating";
 import { Button } from "./ui/button";
 import { Textarea } from "./ui/textarea"; // Need to ensure textarea is installed
@@ -14,41 +14,51 @@ interface ReviewFormProps {
 }
 
 export function ReviewForm({ leadId, onSuccess }: ReviewFormProps) {
+  const submitInFlightRef = useRef(false);
   const [rating, setRating] = useState(0);
   const [body, setBody] = useState("");
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    
+    if (submitInFlightRef.current || isSubmitting) {
+      return;
+    }
+
     if (rating === 0) {
       toast.error("Please select a rating.");
       return;
     }
-    
+
     if (body.length < 10) {
       toast.error("Please provide a review of at least 10 characters.");
       return;
     }
 
+    submitInFlightRef.current = true;
     setIsSubmitting(true);
 
-    const formData = new FormData();
-    formData.append("leadId", leadId);
-    formData.append("rating", rating.toString());
-    formData.append("body", body);
+    try {
+      const formData = new FormData();
+      formData.append("leadId", leadId);
+      formData.append("rating", rating.toString());
+      formData.append("body", body);
 
-    const result = await submitReview(formData);
+      const result = await submitReview(formData);
 
-    setIsSubmitting(false);
-
-    if (result.error) {
-      toast.error(result.error);
-    } else {
-      toast.success("Review submitted successfully! It is pending moderation.");
-      setRating(0);
-      setBody("");
-      onSuccess?.();
+      if (result.error) {
+        toast.error(result.error);
+      } else {
+        toast.success("Review submitted successfully! It is pending moderation.");
+        setRating(0);
+        setBody("");
+        onSuccess?.();
+      }
+    } catch {
+      toast.error("Failed to submit review. Please try again.");
+    } finally {
+      submitInFlightRef.current = false;
+      setIsSubmitting(false);
     }
   };
 

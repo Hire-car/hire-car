@@ -1,11 +1,12 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useRef, useState, useEffect } from "react";
 import { submitReview } from "@/app/actions/reviews";
 import { Star, X, Loader2, MessageSquareHeart } from "lucide-react";
 import { useMobileState } from "@/components/mobile-state-provider";
 
 export function LeaveReviewModal({ leadId, vendorName }: { leadId: string; vendorName: string }) {
+  const submitInFlightRef = useRef(false);
   const [isOpen, setIsOpen] = useState(false);
   const [rating, setRating] = useState(5);
   const [hoveredRating, setHoveredRating] = useState(0);
@@ -35,22 +36,32 @@ export function LeaveReviewModal({ leadId, vendorName }: { leadId: string; vendo
 
   const handleSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
+    if (submitInFlightRef.current || isSubmitting) {
+      return;
+    }
+
+    submitInFlightRef.current = true;
     setIsSubmitting(true);
     setError(null);
 
-    const formData = new FormData(e.currentTarget);
-    formData.append("leadId", leadId);
-    formData.append("rating", rating.toString());
+    try {
+      const formData = new FormData(e.currentTarget);
+      formData.append("leadId", leadId);
+      formData.append("rating", rating.toString());
 
-    const result = await submitReview(formData);
-    
-    setIsSubmitting(false);
+      const result = await submitReview(formData);
 
-    if (result.error) {
-      setError(result.error);
-    } else {
-      setSuccess(true);
-      setTimeout(() => setIsOpen(false), 3000);
+      if (result.error) {
+        setError(result.error);
+      } else {
+        setSuccess(true);
+        setTimeout(() => setIsOpen(false), 3000);
+      }
+    } catch {
+      setError("Failed to submit review. Please try again.");
+    } finally {
+      submitInFlightRef.current = false;
+      setIsSubmitting(false);
     }
   };
 

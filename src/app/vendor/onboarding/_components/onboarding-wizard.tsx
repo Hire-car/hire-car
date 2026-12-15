@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useTransition } from "react";
+import { useRef, useState, useTransition } from "react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Loader2 } from "lucide-react";
@@ -28,6 +28,7 @@ const STEPS = [
 ] as const;
 
 export function OnboardingWizard({ plan, interval }: { plan?: string; interval?: string }) {
+  const submitInFlightRef = useRef(false);
   const [currentStep, setCurrentStep] = useState(0);
   const [formData, setFormData] = useState<FormData>(initialFormData());
   const [errors, setErrors] = useState<FormErrors>({});
@@ -64,6 +65,9 @@ export function OnboardingWizard({ plan, interval }: { plan?: string; interval?:
   }
 
   function handleSubmit() {
+    if (submitInFlightRef.current || isPending) {
+      return;
+    }
     const allErrors = validateAll(formData);
     if (Object.keys(allErrors).length > 0) {
       setErrors(allErrors);
@@ -71,6 +75,7 @@ export function OnboardingWizard({ plan, interval }: { plan?: string; interval?:
       setCurrentStep(firstErrorStep);
       return;
     }
+    submitInFlightRef.current = true;
     startTransition(async () => {
       try {
         if (typeof window !== "undefined") {
@@ -88,6 +93,8 @@ export function OnboardingWizard({ plan, interval }: { plan?: string; interval?:
           throw err;
         }
         toast.error(err instanceof Error ? err.message : "Submission failed");
+      } finally {
+        submitInFlightRef.current = false;
       }
     });
   }

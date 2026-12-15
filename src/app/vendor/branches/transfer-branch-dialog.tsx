@@ -1,7 +1,7 @@
 "use client";
 
 /* eslint-disable @typescript-eslint/no-unused-vars */
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { transferBranch } from "./actions";
 
@@ -25,12 +25,17 @@ interface TransferBranchDialogProps {
 }
 
 export function VendorTransferBranchDialog({ organizationId, branchId, branchName }: TransferBranchDialogProps) {
+  const submitInFlightRef = useRef(false);
   const [open, setOpen] = useState(false);
   const [loading, setLoading] = useState(false);
   const router = useRouter();
 
   const onSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
+    if (submitInFlightRef.current || loading) {
+      return;
+    }
+    submitInFlightRef.current = true;
     setLoading(true);
 
     try {
@@ -69,6 +74,7 @@ export function VendorTransferBranchDialog({ organizationId, branchId, branchNam
     } catch (error) {
       toast.error("An unexpected error occurred.");
     } finally {
+      submitInFlightRef.current = false;
       setLoading(false);
     }
   };

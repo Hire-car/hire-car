@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useTransition } from "react";
+import { useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
 import { Plus, Building2, MapPin, CreditCard, Loader2 } from "lucide-react";
@@ -38,6 +38,7 @@ interface CreateVendorBranchModalProps {
 
 export function CreateVendorBranchModal({ plans }: CreateVendorBranchModalProps) {
   const router = useRouter();
+  const submitInFlightRef = useRef(false);
   const [open, setOpen] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
@@ -83,6 +84,9 @@ export function CreateVendorBranchModal({ plans }: CreateVendorBranchModalProps)
 
   const handleSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
+    if (submitInFlightRef.current || submitting) {
+      return;
+    }
     setFormError(null);
 
     if (!planCode) {
@@ -90,6 +94,7 @@ export function CreateVendorBranchModal({ plans }: CreateVendorBranchModalProps)
       return;
     }
 
+    submitInFlightRef.current = true;
     setSubmitting(true);
     try {
       const res = await createVendorAndBranchAction(
@@ -125,6 +130,7 @@ export function CreateVendorBranchModal({ plans }: CreateVendorBranchModalProps)
       setFormError(msg);
       toast.error(msg);
     } finally {
+      submitInFlightRef.current = false;
       setSubmitting(false);
     }
   };

@@ -122,6 +122,7 @@ export function BranchForm({
 }) {
   const router = useRouter();
   const actionToUse = branch ? updateBranch : createBranch;
+  const submitInFlightRef = useRef(false);
   const [state, formAction, isPending] = useActionState<any, FormData>(actionToUse, {
     error: null,
     success: false,
@@ -186,6 +187,12 @@ export function BranchForm({
   const [clientError, setClientError] = useState<string | null>(null);
 
   useEffect(() => {
+    if (!isPending) {
+      submitInFlightRef.current = false;
+    }
+  }, [isPending]);
+
+  useEffect(() => {
     if (state?.success) {
       startTransition(() => {
         router.refresh();
@@ -194,7 +201,7 @@ export function BranchForm({
         onSuccess();
       }
     }
-  }, [state?.success, onSuccess, router]);
+  }, [state, onSuccess, router]);
 
   // Reset form after successful creation (when not editing an existing branch)
   useEffect(() => {
@@ -528,6 +535,11 @@ export function BranchForm({
     .join(", ");
 
   const handleFormSubmit = (e: React.FormEvent<HTMLFormElement>) => {
+    if (submitInFlightRef.current || isPending) {
+      e.preventDefault();
+      return;
+    }
+
     setClientError(null);
     const effectiveSuburb = suburb.trim() || suburbInput.split(",")[0]?.trim() || "";
     if (!branchName.trim()) {
@@ -559,6 +571,8 @@ export function BranchForm({
       // Auto-include primary suburb if vendor cleared all chips
       setServiceSuburbs([effectiveSuburb]);
     }
+
+    submitInFlightRef.current = true;
   };
 
   const effectiveServiceSuburbsForSubmit =
@@ -1063,11 +1077,17 @@ export function BranchForm({
                 <button
                   type="submit"
                   disabled={isPending}
-                  className="inline-flex items-center justify-center gap-2 rounded-xl bg-[#ea580c] hover:bg-[#d94e07] px-6 py-3 text-sm font-bold text-white shadow-sm transition-colors w-full sm:w-auto disabled:opacity-50"
+                  className="inline-flex items-center justify-center gap-2 rounded-xl bg-[#ea580c] hover:bg-[#d94e07] px-6 py-3 text-sm font-bold text-white shadow-sm transition-colors w-full sm:w-auto disabled:opacity-50 disabled:cursor-not-allowed"
                 >
-                  <Check className="h-4 w-4" />
+                  {isPending ? (
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                  ) : (
+                    <Check className="h-4 w-4" />
+                  )}
                   {isPending
-                    ? "Saving..."
+                    ? branch
+                      ? "Saving..."
+                      : "Creating..."
                     : branch
                       ? "Update Branch"
                       : "Save Branch"}
