@@ -79,6 +79,15 @@ const nextConfig: NextConfig = {
         ],
       },
       {
+        source: "/sw.js",
+        headers: [
+          {
+            key: "Cache-Control",
+            value: "no-cache, no-store, must-revalidate",
+          },
+        ],
+      },
+      {
         source: "/(hero.jpg|perth.png|og-image.jpg|icons/.*|manifest.json)",
         headers: [
           {

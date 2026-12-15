@@ -437,5 +437,21 @@ describe("Global Vehicle Image System — Full-Image Display & Regression Protec
       expect(typesenseSrc).toContain("buildStorageUrl(supabaseUrl, bestImage)");
       expect(typesenseSrc).toContain("imageCount: (doc.image_count as number) || 1");
     });
+
+    it("prevents Service Worker from serving stale pre-fix object-cover HTML across deploys", () => {
+      const swSource = fs.readFileSync(path.join(rootDir, "public/sw.js"), "utf-8");
+      expect(swSource).not.toContain("const VERSION = 'v4'");
+      expect(swSource).toContain("if (url.pathname === '/sw.js') return;");
+      const navMatch = swSource.match(/if \(request\.mode === 'navigate'\) \{[\s\S]*?\n  \}/);
+      expect(navMatch?.[0]).toContain("networkFirst(request, PAGE_CACHE)");
+      expect(navMatch?.[0]).not.toContain("staleWhileRevalidate");
+
+      const nextConfigSource = fs.readFileSync(path.join(rootDir, "next.config.ts"), "utf-8");
+      expect(nextConfigSource).toContain('source: "/sw.js"');
+      expect(nextConfigSource).toContain("no-cache, no-store, must-revalidate");
+
+      const layoutSource = fs.readFileSync(path.join(rootDir, "src/app/layout.tsx"), "utf-8");
+      expect(layoutSource).toContain("updateViaCache: 'none'");
+    });
   });
 });
