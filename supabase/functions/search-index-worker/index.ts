@@ -97,7 +97,7 @@ async function processTypesenseOperation(job: SearchIndexJob, vehicle: Vehicle |
     return { deleted: true, reason: "Not approved" };
   }
 
-  const document = {
+  const document: Record<string, unknown> = {
     id: vehicle.id,
     slug: vehicle.slug,
     title: vehicle.title,
@@ -109,25 +109,26 @@ async function processTypesenseOperation(job: SearchIndexJob, vehicle: Vehicle |
     transmission: vehicle.transmission,
     category: vehicle.category,
     price_per_day_aud: vehicle.price_per_day_aud,
-    weekly_rate_aud: vehicle.weekly_rate_aud,
-    monthly_rate_aud: vehicle.monthly_rate_aud,
     free_delivery: vehicle.free_delivery,
     free_cancellation: vehicle.free_cancellation,
     no_hidden_fees: vehicle.no_hidden_fees,
     city: branch.city,
     state: branch.state,
-    suburb: branch.suburb ?? null,
-    postcode: branch.postcode ?? null,
     service_suburbs: Array.isArray(branch.service_suburbs) ? branch.service_suburbs : [],
     vendor_name: org.name,
     vendor_slug: org.slug,
-    vendor_logo_url: org.logo_url,
     verified: org.verified_at != null,
     branch_name: branch.name,
     status: vehicle.status,
     organization_id: vehicle.organization_id,
     features: (vehicle.vehicle_features ?? []).map((f) => f.feature),
   };
+
+  if (vehicle.weekly_rate_aud != null) document.weekly_rate_aud = vehicle.weekly_rate_aud;
+  if (vehicle.monthly_rate_aud != null) document.monthly_rate_aud = vehicle.monthly_rate_aud;
+  if (branch.suburb) document.suburb = branch.suburb;
+  if (branch.postcode) document.postcode = branch.postcode;
+  if (org.logo_url) document.vendor_logo_url = org.logo_url;
 
   const response = await fetch(`${url}?action=upsert`, {
     method: "POST",

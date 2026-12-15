@@ -13,7 +13,7 @@
 
 // Bump on asset changes to invalidate stale caches (e.g. the old placeholder
 // PWA icons) — the activate handler deletes caches that don't match.
-const VERSION = 'v4';
+const VERSION = 'v5';
 const STATIC_CACHE = `hirecar-static-${VERSION}`;
 const PAGE_CACHE = `hirecar-pages-${VERSION}`;
 const IMAGE_CACHE = `hirecar-images-${VERSION}`;
@@ -58,16 +58,6 @@ function isApiRequest(url) {
   return url.pathname.startsWith('/api/');
 }
 
-// Homepage and vehicle listing pages use stale-while-revalidate.
-function isHomeOrListing(url) {
-  return (
-    url.pathname === '/' ||
-    url.pathname.startsWith('/search') ||
-    url.pathname.startsWith('/locations') ||
-    url.pathname.startsWith('/cars')
-  );
-}
-
 // ---------------------------------------------------------------------------
 // Caching strategy implementations
 // ---------------------------------------------------------------------------
@@ -83,24 +73,6 @@ async function cacheFirst(request, cacheName) {
     cache.put(request, response.clone());
   }
   return response;
-}
-
-// Stale-while-revalidate: serve cache immediately while refreshing in the
-// background. Falls back to the network when nothing is cached yet.
-async function staleWhileRevalidate(request, cacheName) {
-  const cache = await caches.open(cacheName);
-  const cached = await cache.match(request);
-
-  const networkFetch = fetch(request)
-    .then((response) => {
-      if (response && response.ok) {
-        cache.put(request, response.clone());
-      }
-      return response;
-    })
-    .catch(() => undefined);
-
-  return cached || (await networkFetch);
 }
 
 // Network-first: try the network, fall back to cache on failure.
@@ -220,19 +192,10 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Navigation requests (HTML pages).
+  // Navigation requests (HTML pages): always network-first so fresh listings
+  // and vehicle containment updates appear immediately without stale SW snapshots.
   if (request.mode === 'navigate') {
-    if (sameOrigin && isHomeOrListing(url)) {
-      // Homepage + listing pages: stale-while-revalidate with offline fallback.
-      event.respondWith(
-        staleWhileRevalidate(request, PAGE_CACHE).then(
-          (response) => response || offlineFallback()
-        )
-      );
-    } else {
-      // Other pages: network-first, fall back to offline page.
-      event.respondWith(networkFirst(request, PAGE_CACHE).catch(offlineFallback));
-    }
+    event.respondWith(networkFirst(request, PAGE_CACHE).catch(offlineFallback));
     return;
   }
 

@@ -8,6 +8,7 @@ export type PseoInvalidationInput = {
   category?: string | null;
   vehicleSlug?: string | null;
   make?: string | null;
+  vendorSlug?: string | null;
 };
 
 export async function invalidatePseo(input: PseoInvalidationInput = {}) {
@@ -15,6 +16,12 @@ export async function invalidatePseo(input: PseoInvalidationInput = {}) {
   revalidatePath("/locations");
   revalidatePath("/");
   revalidatePath("/search");
+  revalidatePath("/vendors");
+  revalidatePath("/vendors/[slug]", "page");
+
+  if (input.vendorSlug) {
+    revalidatePath(`/vendors/${input.vendorSlug}`);
+  }
 
   if (input.city) {
     const citySlug = cityToSlug(input.city);
@@ -43,6 +50,7 @@ export async function invalidatePseo(input: PseoInvalidationInput = {}) {
   safeInvalidateTag("public");
   safeInvalidateTag("featured");
   safeInvalidateTag("stats");
+  safeInvalidateTag("vendors");
 }
 
 export async function invalidateBlog(slug?: string) {

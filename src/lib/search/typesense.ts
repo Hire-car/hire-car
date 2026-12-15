@@ -272,30 +272,37 @@ export async function searchVehicles(
     const vehiclesMissingImages = vehicles.filter((v) => !v.imageUrl);
 
     if (vehiclesMissingImages.length > 0) {
-      const supabase = createAdminClient();
-      const vehicleIds = vehiclesMissingImages.map((v) => v.id);
+      try {
+        const supabase = createAdminClient();
+        const vehicleIds = vehiclesMissingImages.map((v) => v.id);
 
-      const { data: imagesData } = await supabase
-        .from("vehicle_images")
-        .select("vehicle_id, storage_path, approved, sort_order")
-        .in("vehicle_id", vehicleIds)
-        .order("sort_order", { ascending: true });
+        const { data: imagesData } = await supabase
+          .from("vehicle_images")
+          .select("vehicle_id, storage_path, approved, sort_order")
+          .in("vehicle_id", vehicleIds)
+          .order("sort_order", { ascending: true });
 
-      const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL!;
+        const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL || "";
 
-      if (imagesData && imagesData.length > 0) {
-        vehiclesMissingImages.forEach((v) => {
-          const matchingImgs = imagesData
-            .filter((i) => i.vehicle_id === v.id)
-            .map((i) => ({
-              storage_path: i.storage_path,
-              approved: i.approved,
-              sort_order: i.sort_order,
-            }));
-          v.imageUrl = resolveVehicleImage(supabaseUrl, matchingImgs, v.category);
-          v.imageCount = matchingImgs.length || 1;
-        });
-      } else {
+        if (imagesData && imagesData.length > 0) {
+          vehiclesMissingImages.forEach((v) => {
+            const matchingImgs = imagesData
+              .filter((i) => i.vehicle_id === v.id)
+              .map((i) => ({
+                storage_path: i.storage_path,
+                approved: i.approved,
+                sort_order: i.sort_order,
+              }));
+            v.imageUrl = resolveVehicleImage(supabaseUrl, matchingImgs, v.category);
+            v.imageCount = matchingImgs.length || 1;
+          });
+        } else {
+          vehiclesMissingImages.forEach((v) => {
+            v.imageUrl = getCategoryPlaceholder();
+            v.imageCount = v.imageCount || 1;
+          });
+        }
+      } catch {
         vehiclesMissingImages.forEach((v) => {
           v.imageUrl = getCategoryPlaceholder();
           v.imageCount = v.imageCount || 1;
@@ -371,8 +378,10 @@ async function fallbackDatabaseSearch(
       free_cancellation,
       no_hidden_fees,
       status,
+      is_deleted,
+      created_at,
       organizations!inner(id, name, slug, status, logo_url, verified_at),
-      branches!inner(id, name, city, state, suburb, postcode, service_suburbs, status),
+      branches!inner(id, name, city, state, suburb, postcode, service_suburbs, status, is_deleted),
       vehicle_images(storage_path, approved, sort_order),
       vehicle_features(feature)
     `;
@@ -399,28 +408,45 @@ async function fallbackDatabaseSearch(
       free_cancellation,
       no_hidden_fees,
       status,
+      created_at,
       organizations!inner(id, name, slug, status, logo_url, verified_at),
       branches!inner(id, name, city, state, status),
       vehicle_images(storage_path, approved, sort_order),
       vehicle_features(feature)
     `;
 
-  let { data, error } = await supabase
+  let primaryQ = supabase
     .from("vehicles")
     .select(fullSelect)
     .eq("status", "approved")
     .eq("organizations.status", "approved")
-    .eq("branches.status", "approved")
-    .limit(2000);
+    .eq("branches.status", "approved");
 
-  if (error && (error.message.includes("suburb") || error.message.includes("service_suburbs") || error.message.includes("postcode"))) {
-    const fallbackRes = await supabase
+  if (typeof (primaryQ as { order?: unknown }).order === "function") {
+    primaryQ = primaryQ.order("created_at", { ascending: false });
+  }
+  let { data, error } = await primaryQ.limit(2000);
+
+  if (
+    error &&
+    (error.code === "42703" ||
+      error.code === "PGRST204" ||
+      error.message.includes("suburb") ||
+      error.message.includes("service_suburbs") ||
+      error.message.includes("postcode") ||
+      error.message.includes("is_deleted"))
+  ) {
+    let legacyQ = supabase
       .from("vehicles")
       .select(legacySelect)
       .eq("status", "approved")
       .eq("organizations.status", "approved")
-      .eq("branches.status", "approved")
-      .limit(2000);
+      .eq("branches.status", "approved");
+
+    if (typeof (legacyQ as { order?: unknown }).order === "function") {
+      legacyQ = legacyQ.order("created_at", { ascending: false });
+    }
+    const fallbackRes = await legacyQ.limit(2000);
     data = fallbackRes.data as typeof data;
     error = fallbackRes.error;
   }
@@ -430,7 +456,11 @@ async function fallbackDatabaseSearch(
     return { vehicles: [], total: 0, page, facetCounts: {} };
   }
 
-  const rows = data ?? [];
+  const rows = (data ?? []).filter((v) => {
+    const vDeleted = (v as { is_deleted?: boolean | null }).is_deleted === true;
+    const bDeleted = (v.branches as unknown as { is_deleted?: boolean | null } | null)?.is_deleted === true;
+    return !vDeleted && !bDeleted;
+  });
 
   // Aggregate approved-review ratings across eligible vehicles in one batch query
   const ratingInfo: Record<string, { avg: number; count: number }> = {};
@@ -534,17 +564,17 @@ async function fallbackDatabaseSearch(
 
   matched.sort((a, b) => {
     if (sortField === "year") {
-      return (a.year - b.year) * dir;
+      return (a.year - b.year) * dir || a.id.localeCompare(b.id);
     }
     if (sortField === "avg_rating") {
-      return ((a.avgRating ?? 0) - (b.avgRating ?? 0)) * dir;
+      return ((a.avgRating ?? 0) - (b.avgRating ?? 0)) * dir || a.id.localeCompare(b.id);
     }
     if (sortField === "weekly_rate_aud") {
       const wa = a.weeklyRateAud ?? Number.MAX_SAFE_INTEGER;
       const wb = b.weeklyRateAud ?? Number.MAX_SAFE_INTEGER;
-      return (wa - wb) * dir;
+      return (wa - wb) * dir || a.id.localeCompare(b.id);
     }
-    return (a.pricePerDayAud - b.pricePerDayAud) * dir;
+    return (a.pricePerDayAud - b.pricePerDayAud) * dir || a.id.localeCompare(b.id);
   });
 
   const total = matched.length;
@@ -572,10 +602,175 @@ async function computeVehicleRating(vehicleId: string): Promise<{ avg: number; c
   return { avg: sum / data.length, count: data.length };
 }
 
+type IndexableVehicleRow = {
+  id: string;
+  slug: string;
+  title: string;
+  make: string;
+  model: string;
+  year: number;
+  seats: number;
+  fuel: string;
+  transmission: string;
+  category: string;
+  price_per_day_aud: number;
+  weekly_rate_aud?: number | null;
+  monthly_rate_aud?: number | null;
+  daily_distance_limit_km?: number | null;
+  extra_distance_fee_aud?: number | null;
+  instant_book?: boolean | null;
+  free_delivery?: boolean | null;
+  free_cancellation?: boolean | null;
+  no_hidden_fees?: boolean | null;
+  status: string;
+  is_deleted?: boolean | null;
+  organization_id: string;
+  organizations?: {
+    name: string;
+    slug: string;
+    status: string;
+    logo_url?: string | null;
+    verified_at?: string | null;
+  } | null;
+  branches?: {
+    name: string;
+    city: string;
+    state: string;
+    suburb?: string | null;
+    postcode?: string | null;
+    service_suburbs?: string[] | null;
+    status: string;
+    is_deleted?: boolean | null;
+  } | null;
+  vehicle_features?: Array<{ feature: string }> | null;
+};
+
+/**
+ * Builds a schema-safe Typesense document for an approved, non-deleted vehicle.
+ * Approved vehicles without images are explicitly included (`image_count: 0`) so
+ * they remain searchable and display placeholders on public pages.
+ */
+export function buildTypesenseVehicleDocument(
+  vehicle: IndexableVehicleRow,
+  images: Array<{ storage_path: string; approved: boolean; sort_order: number }>,
+  rating: { avg: number; count: number },
+): Record<string, unknown> {
+  const org = vehicle.organizations!;
+  const branch = vehicle.branches!;
+  const verified = org.verified_at != null;
+  const features = (vehicle.vehicle_features ?? []).map((f) => f.feature);
+
+  const document: Record<string, unknown> = {
+    id: vehicle.id,
+    slug: vehicle.slug,
+    title: vehicle.title,
+    make: vehicle.make,
+    model: vehicle.model,
+    year: vehicle.year,
+    seats: vehicle.seats,
+    fuel: vehicle.fuel,
+    transmission: vehicle.transmission,
+    category: vehicle.category,
+    price_per_day_aud: vehicle.price_per_day_aud,
+    instant_book: Boolean(vehicle.instant_book),
+    free_delivery: Boolean(vehicle.free_delivery),
+    free_cancellation: Boolean(vehicle.free_cancellation),
+    no_hidden_fees: Boolean(vehicle.no_hidden_fees),
+    city: branch.city,
+    state: branch.state,
+    service_suburbs: Array.isArray(branch.service_suburbs) ? branch.service_suburbs : [],
+    vendor_name: org.name,
+    vendor_slug: org.slug,
+    verified,
+    super_host: computeSuperHost({ verified, avgRating: rating.avg, reviewCount: rating.count }),
+    branch_name: branch.name,
+    status: vehicle.status,
+    organization_id: vehicle.organization_id,
+    avg_rating: rating.avg,
+    review_count: rating.count,
+    features,
+    image_count: images.length,
+  };
+
+  // Omit optional nullable fields instead of sending JSON `null` so strict Typesense schemas never reject upserts.
+  if (vehicle.weekly_rate_aud != null) document.weekly_rate_aud = vehicle.weekly_rate_aud;
+  if (vehicle.monthly_rate_aud != null) document.monthly_rate_aud = vehicle.monthly_rate_aud;
+  if (vehicle.daily_distance_limit_km != null) {
+    document.daily_distance_limit_km = vehicle.daily_distance_limit_km;
+  }
+  if (vehicle.extra_distance_fee_aud != null) {
+    document.extra_distance_fee_aud = vehicle.extra_distance_fee_aud;
+  }
+  if (branch.suburb) document.suburb = branch.suburb;
+  if (branch.postcode) document.postcode = branch.postcode;
+  if (org.logo_url) document.vendor_logo_url = org.logo_url;
+
+  if (images.length > 0) {
+    const sorted = [...images].sort((a, b) => a.sort_order - b.sort_order);
+    const bestImage = sorted.find((img) => img.approved);
+    if (bestImage) {
+      const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL || "";
+      document.primary_image_url = normalizeVehicleImageUrl(
+        buildStorageUrl(supabaseUrl, bestImage),
+      );
+    }
+  }
+
+  return document;
+}
+
+async function fetchIndexableVehicleById(
+  supabase: ReturnType<typeof createAdminClient>,
+  vehicleId: string,
+): Promise<IndexableVehicleRow | null> {
+  const fullSelect = `
+    id, slug, title, make, model, year, seats, fuel, transmission, category,
+    price_per_day_aud, weekly_rate_aud, monthly_rate_aud, daily_distance_limit_km, extra_distance_fee_aud,
+    instant_book, free_delivery, free_cancellation, no_hidden_fees, status, is_deleted, organization_id,
+    organizations(name, slug, status, logo_url, verified_at),
+    branches(name, city, state, suburb, postcode, service_suburbs, status, is_deleted),
+    vehicle_features(feature)
+  `;
+  const legacySelect = `
+    id, slug, title, make, model, year, seats, fuel, transmission, category,
+    price_per_day_aud, weekly_rate_aud, monthly_rate_aud, daily_distance_limit_km, extra_distance_fee_aud,
+    instant_book, free_delivery, free_cancellation, no_hidden_fees, status, organization_id,
+    organizations(name, slug, status, logo_url, verified_at),
+    branches(name, city, state, status),
+    vehicle_features(feature)
+  `;
+
+  let res = await supabase
+    .from("vehicles")
+    .select(fullSelect)
+    .eq("id", vehicleId)
+    .eq("status", "approved")
+    .maybeSingle();
+
+  if (
+    res.error &&
+    (res.error.code === "42703" ||
+      res.error.code === "PGRST204" ||
+      res.error.message.includes("suburb") ||
+      res.error.message.includes("service_suburbs") ||
+      res.error.message.includes("postcode") ||
+      res.error.message.includes("is_deleted"))
+  ) {
+    res = (await supabase
+      .from("vehicles")
+      .select(legacySelect)
+      .eq("id", vehicleId)
+      .eq("status", "approved")
+      .maybeSingle()) as typeof res;
+  }
+
+  return (res.data as unknown as IndexableVehicleRow | null) ?? null;
+}
+
 /**
  * Process pending search index jobs from the queue.
  */
-export async function processSearchIndexJobs(limit = 10): Promise<{
+export async function processSearchIndexJobs(limit = 50): Promise<{
   processed: number;
   errors: string[];
 }> {
@@ -606,105 +801,32 @@ export async function processSearchIndexJobs(limit = 10): Promise<{
           errors.push(`Delete failed for ${job.vehicle_id}: ${result.error}`);
         }
       } else if (job.operation === "upsert") {
-        const { data: vehicle } = await supabase
-          .from("vehicles")
-          .select(
-            `
-            id, slug, title, make, model, year, seats, fuel, transmission, category,
-            price_per_day_aud, weekly_rate_aud, monthly_rate_aud, daily_distance_limit_km, extra_distance_fee_aud,
-            instant_book, free_delivery, free_cancellation, no_hidden_fees, status, organization_id,
-            organizations(name, slug, status, logo_url, verified_at),
-            branches(name, city, state, suburb, postcode, service_suburbs, status),
-            vehicle_features(feature)
-          `,
-          )
-          .eq("id", job.vehicle_id)
-          .eq("status", "approved")
-          .single();
+        const vehicle = await fetchIndexableVehicleById(supabase, job.vehicle_id);
 
-        if (vehicle) {
-          const org = vehicle.organizations as unknown as {
-            name: string;
-            slug: string;
-            status: string;
-            logo_url: string | null;
-            verified_at: string | null;
-          };
-          const branch = vehicle.branches as unknown as {
-            name: string;
-            city: string;
-            state: string;
-            suburb?: string | null;
-            postcode?: string | null;
-            service_suburbs?: string[] | null;
-            status: string;
-          };
-
-          if (org?.status === "approved" && branch?.status === "approved") {
-            const { avg: avgRating, count: reviewCount } = await computeVehicleRating(vehicle.id);
-            const features = ((vehicle.vehicle_features as unknown as { feature: string }[]) ?? []).map(
-              (f) => f.feature,
-            );
-            const verified = org.verified_at != null;
-            const document = {
-              id: vehicle.id,
-              slug: vehicle.slug,
-              title: vehicle.title,
-              make: vehicle.make,
-              model: vehicle.model,
-              year: vehicle.year,
-              seats: vehicle.seats,
-              fuel: vehicle.fuel,
-              transmission: vehicle.transmission,
-              category: vehicle.category,
-              price_per_day_aud: vehicle.price_per_day_aud,
-              weekly_rate_aud: vehicle.weekly_rate_aud,
-              monthly_rate_aud: vehicle.monthly_rate_aud,
-              daily_distance_limit_km: vehicle.daily_distance_limit_km,
-              extra_distance_fee_aud: vehicle.extra_distance_fee_aud,
-              instant_book: Boolean(vehicle.instant_book),
-              free_delivery: Boolean((vehicle as { free_delivery?: boolean | null }).free_delivery),
-              free_cancellation: Boolean((vehicle as { free_cancellation?: boolean | null }).free_cancellation),
-              no_hidden_fees: Boolean((vehicle as { no_hidden_fees?: boolean | null }).no_hidden_fees),
-              city: branch.city,
-              state: branch.state,
-              suburb: branch.suburb ?? null,
-              postcode: branch.postcode ?? null,
-              service_suburbs: Array.isArray(branch.service_suburbs) ? branch.service_suburbs : [],
-              vendor_name: org.name,
-              vendor_slug: org.slug,
-              vendor_logo_url: org.logo_url,
-              verified,
-              super_host: computeSuperHost({ verified, avgRating, reviewCount }),
-              branch_name: branch.name,
-              status: vehicle.status,
-              organization_id: vehicle.organization_id,
-              avg_rating: avgRating,
-              review_count: reviewCount,
-              features,
-            };
-
-            const { data: images } = await supabase
+        if (
+          vehicle &&
+          vehicle.is_deleted !== true &&
+          vehicle.organizations?.status === "approved" &&
+          vehicle.branches?.status === "approved" &&
+          vehicle.branches?.is_deleted !== true
+        ) {
+          const [rating, imagesRes] = await Promise.all([
+            computeVehicleRating(vehicle.id),
+            supabase
               .from("vehicle_images")
               .select("storage_path, approved, sort_order")
               .eq("vehicle_id", vehicle.id)
-              .order("sort_order", { ascending: true });
+              .order("sort_order", { ascending: true }),
+          ]);
 
-            const docWithImages = document as Record<string, string | number | boolean | string[] | null>;
-            docWithImages.image_count = images ? images.length : 0;
+          const images = (imagesRes.data ?? []) as Array<{
+            storage_path: string;
+            approved: boolean;
+            sort_order: number;
+          }>;
 
-            if (images && images.length > 0) {
-              const bestImage = images.find((img) => img.approved);
-              if (bestImage) {
-                const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL || "";
-                docWithImages.primary_image_url = buildStorageUrl(supabaseUrl, bestImage);
-              }
-            }
-
-            await upsertVehicleDocument(document);
-          } else {
-            await deleteVehicleDocument(job.vehicle_id);
-          }
+          const document = buildTypesenseVehicleDocument(vehicle, images, rating);
+          await upsertVehicleDocument(document);
         } else {
           await deleteVehicleDocument(job.vehicle_id);
         }
@@ -735,4 +857,109 @@ export async function processSearchIndexJobs(limit = 10): Promise<{
   }
 
   return { processed: jobs.length, errors };
+}
+
+/**
+ * Non-destructively reconciles all triple-gated approved vehicles (including 0-image
+ * vehicles) into Typesense and drains any pending index queue jobs. Never wipes
+ * existing approved documents or deletes approved image-less listings.
+ */
+export async function syncAllApprovedVehiclesToIndex(): Promise<{
+  skipped?: boolean;
+  upserted: number;
+  evicted: number;
+  queueProcessed: number;
+  errors: string[];
+}> {
+  const client = createTypesenseClient();
+  if (!client) {
+    return { skipped: true, upserted: 0, evicted: 0, queueProcessed: 0, errors: ["Typesense not configured"] };
+  }
+
+  await setupVehicleCollection();
+  const queueResult = await processSearchIndexJobs(200);
+  const supabase = createAdminClient();
+  const errors: string[] = [...queueResult.errors];
+
+  const fullSelect = `
+    id, slug, title, make, model, year, seats, fuel, transmission, category,
+    price_per_day_aud, weekly_rate_aud, monthly_rate_aud, daily_distance_limit_km, extra_distance_fee_aud,
+    instant_book, free_delivery, free_cancellation, no_hidden_fees, status, is_deleted, organization_id,
+    organizations!inner(name, slug, status, logo_url, verified_at),
+    branches!inner(name, city, state, suburb, postcode, service_suburbs, status, is_deleted),
+    vehicle_images(storage_path, approved, sort_order),
+    vehicle_features(feature)
+  `;
+  const legacySelect = `
+    id, slug, title, make, model, year, seats, fuel, transmission, category,
+    price_per_day_aud, weekly_rate_aud, monthly_rate_aud, daily_distance_limit_km, extra_distance_fee_aud,
+    instant_book, free_delivery, free_cancellation, no_hidden_fees, status, organization_id,
+    organizations!inner(name, slug, status, logo_url, verified_at),
+    branches!inner(name, city, state, status),
+    vehicle_images(storage_path, approved, sort_order),
+    vehicle_features(feature)
+  `;
+
+  let res = await supabase
+    .from("vehicles")
+    .select(fullSelect)
+    .eq("status", "approved")
+    .eq("organizations.status", "approved")
+    .eq("branches.status", "approved")
+    .limit(2000);
+
+  if (
+    res.error &&
+    (res.error.code === "42703" ||
+      res.error.code === "PGRST204" ||
+      res.error.message.includes("suburb") ||
+      res.error.message.includes("service_suburbs") ||
+      res.error.message.includes("postcode") ||
+      res.error.message.includes("is_deleted"))
+  ) {
+    res = (await supabase
+      .from("vehicles")
+      .select(legacySelect)
+      .eq("status", "approved")
+      .eq("organizations.status", "approved")
+      .eq("branches.status", "approved")
+      .limit(2000)) as typeof res;
+  }
+
+  if (res.error) {
+    return {
+      upserted: 0,
+      evicted: 0,
+      queueProcessed: queueResult.processed,
+      errors: [...errors, res.error.message],
+    };
+  }
+
+  const eligibleRows = ((res.data ?? []) as unknown as Array<
+    IndexableVehicleRow & {
+      vehicle_images?: Array<{ storage_path: string; approved: boolean; sort_order: number }> | null;
+    }
+  >).filter((row) => row.is_deleted !== true && row.branches?.is_deleted !== true);
+
+  let upserted = 0;
+  for (const row of eligibleRows) {
+    try {
+      const rating = await computeVehicleRating(row.id);
+      const doc = buildTypesenseVehicleDocument(row, row.vehicle_images ?? [], rating);
+      await upsertVehicleDocument(doc);
+      upserted += 1;
+    } catch (err) {
+      errors.push(`Upsert failed for ${row.id}: ${err instanceof Error ? err.message : "Unknown error"}`);
+    }
+  }
+
+  // Clean up dummy healthcheck doc if a previous run created it
+  await deleteVehicleDocument("healthcheck").catch(() => {});
+
+  return {
+    upserted,
+    evicted: 0,
+    queueProcessed: queueResult.processed,
+    errors,
+  };
 }

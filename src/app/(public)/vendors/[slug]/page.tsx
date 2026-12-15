@@ -25,6 +25,7 @@ import { VendorProfileHeader } from "@/components/vendor-profile-header";
 import { createAdminClient } from "@/lib/supabase/admin";
 import type { Vehicle } from "@/lib/types";
 import { buildOrganizationSchema, buildAutoRentalSchema, buildFaqSchema, serializeSchemas } from "@/lib/seo";
+import { safeUnstableCache } from "@/lib/cache/safe-cache";
 import { resolveVehicleImage } from "@/lib/image-utils";
 import type { VehicleImageRecord } from "@/lib/image-utils";
 
@@ -113,9 +114,10 @@ async function getVendorAndFleet(slug: string): Promise<{ vendor: VendorData; fl
   const [{ count: vehicleCount }, { data: reviewData }, fleet] = await Promise.all([
     supabase
       .from("vehicles")
-      .select("id", { count: "exact", head: true })
+      .select("id, branches!inner(status)", { count: "exact", head: true })
       .eq("organization_id", org.id)
-      .eq("status", "approved"),
+      .eq("status", "approved")
+      .eq("branches.status", "approved"),
     supabase
       .from("reviews")
       .select("id, customer_name, rating, body, created_at")
@@ -164,53 +166,98 @@ async function getVendorAndFleet(slug: string): Promise<{ vendor: VendorData; fl
   };
 }
 
-async function getVendorVehicles(organizationId: string): Promise<Vehicle[]> {
-  const supabase = createAdminClient();
-  const { data } = await supabase
-    .from("vehicles")
-    .select(`
+const getVendorVehicles = safeUnstableCache(
+  async function getVendorVehicles(organizationId: string): Promise<Vehicle[]> {
+    const supabase = createAdminClient();
+    const selectFull = `
+      id, slug, title, make, model, year, seats, fuel, transmission, category,
+      price_per_day_aud, offer_price_aud, weekly_rate_aud, status, is_deleted, instant_book,
+      organizations!inner(name, slug, status),
+      branches!inner(name, city, state, suburb, status, is_deleted),
+      vehicle_images(storage_path, approved, sort_order)
+    `;
+    const selectLegacy = `
       id, slug, title, make, model, year, seats, fuel, transmission, category,
       price_per_day_aud, status,
-      organizations!inner(name, slug),
+      organizations!inner(name, slug, status),
       branches!inner(name, city, state, status),
       vehicle_images(storage_path, approved, sort_order)
-    `)
-    .eq("organization_id", organizationId)
-    .eq("status", "approved")
-    .order("price_per_day_aud", { ascending: true })
-    .limit(12);
+    `;
 
-  if (!data) return [];
+    let { data, error } = await supabase
+      .from("vehicles")
+      .select(selectFull)
+      .eq("organization_id", organizationId)
+      .eq("status", "approved")
+      .eq("organizations.status", "approved")
+      .eq("branches.status", "approved")
+      .order("price_per_day_aud", { ascending: true })
+      .limit(100);
 
-  const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL!;
+    if (
+      error &&
+      (error.code === "42703" ||
+        error.code === "PGRST204" ||
+        error.message.includes("suburb") ||
+        error.message.includes("is_deleted"))
+    ) {
+      const fallback = await supabase
+        .from("vehicles")
+        .select(selectLegacy)
+        .eq("organization_id", organizationId)
+        .eq("status", "approved")
+        .eq("organizations.status", "approved")
+        .eq("branches.status", "approved")
+        .order("price_per_day_aud", { ascending: true })
+        .limit(100);
+      data = fallback.data as typeof data;
+      error = fallback.error;
+    }
 
-  return data.map((v) => {
-    const org = v.organizations as unknown as { name: string; slug: string };
-    const branch = v.branches as unknown as { name: string; city: string; state: string };
-    const imgs = (v.vehicle_images as unknown as VehicleImageRecord[]) ?? [];
-    return {
-      id: v.id,
-      slug: v.slug,
-      title: v.title,
-      make: v.make,
-      model: v.model,
-      year: v.year,
-      seats: v.seats,
-      fuel: v.fuel,
-      transmission: v.transmission,
-      category: v.category,
-      pricePerDayAud: v.price_per_day_aud,
-      city: branch.city,
-      state: branch.state,
-      imageUrl: resolveVehicleImage(supabaseUrl, imgs, v.category),
-      vendorName: org.name,
-      vendorSlug: org.slug,
-      branchName: branch.name,
-      verified: true,
-      imageCount: imgs.length || 1,
-    };
-  });
-}
+    if (error || !data) return [];
+
+    const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL || "";
+
+    return data
+      .filter((v) => {
+        const vDeleted = (v as { is_deleted?: boolean | null }).is_deleted === true;
+        const bDeleted = (v.branches as unknown as { is_deleted?: boolean | null } | null)?.is_deleted === true;
+        return !vDeleted && !bDeleted;
+      })
+      .map((v) => {
+        const org = v.organizations as unknown as { name: string; slug: string };
+        const branch = v.branches as unknown as { name: string; city: string; state: string; suburb?: string | null };
+        const imgs = (v.vehicle_images as unknown as VehicleImageRecord[]) ?? [];
+        return {
+          id: v.id,
+          slug: v.slug,
+          title: v.title,
+          make: v.make,
+          model: v.model,
+          year: v.year,
+          seats: v.seats,
+          fuel: v.fuel,
+          transmission: v.transmission,
+          category: v.category,
+          pricePerDayAud: v.price_per_day_aud,
+          offerPriceAud: (v as { offer_price_aud?: number | null }).offer_price_aud ?? null,
+          weeklyRateAud: (v as { weekly_rate_aud?: number | null }).weekly_rate_aud ?? null,
+          instantBook: Boolean((v as { instant_book?: boolean | null }).instant_book),
+          city: branch.city,
+          state: branch.state,
+          suburb: branch.suburb ?? null,
+          imageUrl: resolveVehicleImage(supabaseUrl, imgs, v.category),
+          vendorName: org.name,
+          vendorSlug: org.slug,
+          branchName: branch.name,
+          verified: true,
+          imageCount: imgs.length || 1,
+        };
+      });
+  },
+  ["vendor-storefront-fleet-v1"],
+  { revalidate: 3600, tags: ["vehicles", "public", "vendors"] },
+);
 
 // ── Star rating display ──────────────────────────────────────────────────────
 function StarDisplay({ rating }: { rating: number }) {
