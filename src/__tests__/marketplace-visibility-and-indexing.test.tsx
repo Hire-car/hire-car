@@ -38,7 +38,7 @@ describe("Marketplace Vehicle Card & Indexing Synchronization Integrity", () => 
     it("renders landscape clean white image containment with object-contain and distinct daily/weekly rate badges", () => {
       const { container, unmount } = render(<VehicleCard vehicle={sampleVehicle} />);
       try {
-        const heroSection = container.querySelector(".aspect-\\[16\\/10\\]");
+        const heroSection = container.querySelector(".aspect-\\[7\\/5\\]");
         expect(heroSection).not.toBeNull();
 
         // Daily and weekly pricing pills rendered cleanly

@@ -8,12 +8,14 @@ export default function Loading() {
       
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6 mt-8">
         {Array.from({ length: 6 }).map((_, i) => (
-          <div key={i} className="flex flex-col gap-4 bg-white p-4 rounded-2xl border border-slate-100 shadow-sm">
-            <Skeleton className="h-48 w-full rounded-xl" />
-            <Skeleton className="h-6 w-3/4 rounded-lg" />
-            <div className="flex justify-between items-center mt-2">
-              <Skeleton className="h-5 w-20 rounded-md" />
-              <Skeleton className="h-8 w-24 rounded-lg" />
+          <div key={i} className="flex flex-col bg-white rounded-2xl border border-slate-200/90 shadow-xs overflow-hidden">
+            <div className="aspect-[7/5] w-full bg-white border-b border-slate-100" />
+            <div className="p-3.5 space-y-3">
+              <Skeleton className="h-6 w-3/4 rounded-lg" />
+              <div className="flex justify-between items-center mt-2">
+                <Skeleton className="h-5 w-20 rounded-md" />
+                <Skeleton className="h-8 w-24 rounded-lg" />
+              </div>
             </div>
           </div>
         ))}

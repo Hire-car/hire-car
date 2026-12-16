@@ -2,7 +2,7 @@ import Typesense from "typesense";
 import { optionalEnv } from "@/lib/config";
 import { createAdminClient } from "@/lib/supabase/admin";
 import type { Vehicle } from "@/lib/types";
-import { buildStorageUrl, normalizeVehicleImageUrl, resolveVehicleImage } from "@/lib/image-utils";
+import { buildStorageUrl, normalizeVehicleImageUrl, resolveVehicleImage, sortVehicleImages } from "@/lib/image-utils";
 import type { VehicleImageRecord } from "@/lib/image-utils";
 import { computeSuperHost } from "@/lib/vehicle-badges";
 import {
@@ -714,7 +714,7 @@ export function buildTypesenseVehicleDocument(
   if (org.logo_url) document.vendor_logo_url = org.logo_url;
 
   if (images.length > 0) {
-    const sorted = [...images].sort((a, b) => a.sort_order - b.sort_order);
+    const sorted = sortVehicleImages(images);
     const bestImage = sorted.find((img) => img.approved);
     if (bestImage) {
       const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL || "";

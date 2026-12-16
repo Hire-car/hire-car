@@ -51,9 +51,9 @@ const PER_PAGE = 20;
 
 function VehicleCardSkeleton() {
   return (
-    <div className="rounded-2xl bg-white border border-slate-200 shadow-sm overflow-hidden animate-pulse">
-      <div className="aspect-[16/10] bg-slate-100" />
-      <div className="p-4 space-y-3">
+    <div className="rounded-2xl bg-white border border-slate-200/90 shadow-xs overflow-hidden animate-pulse">
+      <div className="aspect-[7/5] w-full bg-white border-b border-slate-100" />
+      <div className="p-3.5 space-y-3">
         <div className="grid grid-cols-2 gap-2">
           <div className="h-9 bg-slate-100 rounded-lg" />
           <div className="h-9 bg-orange-50 rounded-lg" />
