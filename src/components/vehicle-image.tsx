@@ -24,11 +24,17 @@ export function sanitizeVehicleImageClassName(className?: string): string {
  * Unified vehicle photo renderer with neutral white framing, `object-contain`,
  * centered alignment, and graceful fallback via `ImageWithFallback`.
  */
-export function VehicleImage({ className, alt, ...props }: ImageProps) {
+export function VehicleImage({
+  className,
+  alt,
+  cleanPlaceholder,
+  ...props
+}: ImageProps & { cleanPlaceholder?: boolean }) {
   return (
     <ImageWithFallback
       {...props}
       alt={alt}
+      cleanPlaceholder={cleanPlaceholder}
       className={sanitizeVehicleImageClassName(className)}
     />
   );

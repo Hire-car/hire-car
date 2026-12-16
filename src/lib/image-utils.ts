@@ -130,6 +130,19 @@ export function buildStorageUrl(supabaseUrl: string, img: VehicleImageRecord): s
  * @param images        Rows from vehicle_images join
  * @param category      Vehicle category for fallback selection
  */
+/**
+ * Deterministically orders vehicle images by `sort_order` ascending with a
+ * stable `storage_path` tie-breaker so cards, search index, OG metadata,
+ * and detail galleries always select the exact same primary image.
+ */
+export function sortVehicleImages<T extends VehicleImageRecord>(images: readonly T[]): T[] {
+  return [...images].sort((a, b) => {
+    const orderDiff = (a.sort_order ?? 0) - (b.sort_order ?? 0);
+    if (orderDiff !== 0) return orderDiff;
+    return (a.storage_path ?? "").localeCompare(b.storage_path ?? "");
+  });
+}
+
 export function resolveVehicleImage(
   supabaseUrl: string,
   images: VehicleImageRecord[] | null | undefined,
@@ -139,7 +152,7 @@ export function resolveVehicleImage(
     return getCategoryFallback(category);
   }
 
-  const sorted = [...images].sort((a, b) => a.sort_order - b.sort_order);
+  const sorted = sortVehicleImages(images);
   // Prefer approved (public bucket) first.
   // Do not show pending images on the public site to avoid 404 errors.
   const best = sorted.find((img) => img.approved && typeof img.storage_path === "string" && img.storage_path.trim().length > 0);
@@ -182,9 +195,7 @@ export function resolveGalleryImages(
   
   if (approvedImages.length === 0) return [];
 
-  return [...approvedImages]
-    .sort((a, b) => a.sort_order - b.sort_order)
-    .map((img) => ({
+  return sortVehicleImages(approvedImages).map((img) => ({
       id: img.id,
       url: buildStorageUrl(supabaseUrl, img),
       alt_text: img.alt_text || `${vehicleTitle} rental car image`,
@@ -238,7 +249,7 @@ export function getVehicleImages(vehicle: any): GalleryImage[] {
   
   const customImages: GalleryImage[] = rawUrls.map((url, index) => ({
     id: `custom-img-${index}`,
-    url,
+    url: normalizeVehicleImageUrl(url),
     alt_text: `${title} rental car image`,
   }));
   

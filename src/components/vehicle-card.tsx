@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { VehicleImage } from "@/components/vehicle-image";
+import { normalizeVehicleImageUrl } from "@/lib/image-utils";
 import { MapPin, ArrowRight, CalendarDays, Check } from "lucide-react";
 import { Card, CardContent } from "@/components/ui/card";
 import { SavedVehicleButton } from "@/components/saved-vehicle-button";
@@ -20,6 +21,67 @@ function isValidRate(rate: number | null | undefined): rate is number {
 
 function formatAudWhole(rate: number): string {
   return `$${Math.round(rate)}`;
+}
+
+interface VehicleCardImageFrameProps {
+  src: string;
+  alt: string;
+  detailHref: string;
+  priority: boolean;
+  sizes: string;
+  containerClassName: string;
+  vehicleId?: string;
+  saved?: boolean;
+  showSaveButton?: boolean;
+  asLink?: boolean;
+}
+
+/** Shared full-bleed white `aspect-[7/5]` image header across all VehicleCard variants. */
+function VehicleCardImageFrame({
+  src,
+  alt,
+  detailHref,
+  priority,
+  sizes,
+  containerClassName,
+  vehicleId,
+  saved = false,
+  showSaveButton = false,
+  asLink = true,
+}: VehicleCardImageFrameProps) {
+  const imageNode = (
+    <VehicleImage
+      src={src}
+      alt={alt}
+      fill
+      priority={priority}
+      fetchPriority={priority ? "high" : "auto"}
+      sizes={sizes}
+      cleanPlaceholder
+      className="object-contain object-center"
+    />
+  );
+
+  return (
+    <div className={`relative aspect-[7/5] shrink-0 overflow-hidden bg-white ${containerClassName}`}>
+      {asLink ? (
+        <Link href={detailHref} className="relative block w-full h-full z-10" aria-label={alt}>
+          {imageNode}
+        </Link>
+      ) : (
+        <div className="relative w-full h-full">{imageNode}</div>
+      )}
+      {showSaveButton && vehicleId && (
+        <div className="absolute top-3 right-3 z-20">
+          <SavedVehicleButton
+            vehicleId={vehicleId}
+            initialSaved={saved}
+            className="!h-9 !w-9 !min-h-0 !min-w-0 bg-white/95 border-slate-200/80 shadow-sm"
+          />
+        </div>
+      )}
+    </div>
+  );
 }
 
 export function VehicleCard({
@@ -46,6 +108,7 @@ export function VehicleCard({
     : vehicle.pricePerDayAud;
   const hasWeeklyRate = isValidRate(vehicle.weeklyRateAud);
   const showNoHiddenFeesBadge = vehicle.noHiddenFees === true;
+  const safeImageUrl = normalizeVehicleImageUrl(vehicle.imageUrl ?? "");
   const detailHref = `/cars/${vehicle.slug}${enquiryQuery}`;
   const availabilityHref = `/cars/${vehicle.slug}${enquiryQuery}#enquiry-section`;
 
@@ -56,16 +119,15 @@ export function VehicleCard({
         data-vehicle-id={vehicle.id}
         className="flex-row p-0 gap-0 card-lift border-slate-200/80 shadow-xs overflow-hidden bg-white relative group"
       >
-        <div className="relative w-36 aspect-[16/10] shrink-0 overflow-hidden rounded-none bg-white flex items-center justify-center">
-          <VehicleImage
-            src={vehicle.imageUrl}
-            alt={displayTitle}
-            fill
-            priority={priority}
-            sizes="144px"
-            className="object-contain object-center relative z-10 p-2"
-          />
-        </div>
+        <VehicleCardImageFrame
+          src={safeImageUrl}
+          alt={displayTitle}
+          detailHref={detailHref}
+          priority={priority}
+          sizes="144px"
+          containerClassName="w-36 rounded-none"
+          asLink={false}
+        />
         <CardContent className="flex-1 min-w-0 py-3 px-4 flex flex-col justify-between">
           <div>
             <Link
@@ -139,31 +201,18 @@ export function VehicleCard({
         data-vehicle-id={vehicle.id}
         className="w-full bg-white rounded-2xl border border-slate-200/90 shadow-xs hover:shadow-md hover:border-[#ea580c]/30 transition-all duration-200 overflow-hidden flex flex-col sm:flex-row"
       >
-        {/* Image (full vehicle visible via object-contain on clean white backdrop) */}
-        <div className="relative sm:w-72 shrink-0 aspect-[16/10] sm:aspect-auto sm:min-h-[190px] bg-white overflow-hidden border-b sm:border-b-0 sm:border-r border-slate-100">
-          <Link
-            href={detailHref}
-            className="absolute inset-0 z-10 flex items-center justify-center"
-            aria-label={displayTitle}
-          >
-            <VehicleImage
-              src={vehicle.imageUrl}
-              alt={displayTitle}
-              fill
-              priority={priority}
-              fetchPriority={priority ? "high" : "auto"}
-              sizes="(max-width: 640px) 100vw, 288px"
-              className="object-contain object-center p-3"
-            />
-          </Link>
-          <div className="absolute top-3 right-3 z-20">
-            <SavedVehicleButton
-              vehicleId={vehicle.id}
-              initialSaved={saved}
-              className="!h-9 !w-9 !min-h-0 !min-w-0 bg-white/95 border-slate-200/80 shadow-xs"
-            />
-          </div>
-        </div>
+        {/* Image (shared full-bleed white aspect-[7/5] container, no grey inset) */}
+        <VehicleCardImageFrame
+          src={safeImageUrl}
+          alt={displayTitle}
+          detailHref={detailHref}
+          priority={priority}
+          sizes="(max-width: 640px) 100vw, 288px"
+          containerClassName="w-full sm:w-72 border-b sm:border-b-0 sm:border-r border-slate-100"
+          vehicleId={vehicle.id}
+          saved={saved}
+          showSaveButton
+        />
 
         {/* Details & Pricing */}
         <div className="flex-1 min-w-0 p-4 sm:p-5 flex flex-col justify-between gap-4">
@@ -229,7 +278,7 @@ export function VehicleCard({
             </div>
 
             <Link href={detailHref} className="block">
-              <div className="text-sm sm:text-base font-bold leading-snug tracking-tight text-slate-950 hover:text-[#ea580c] transition-colors line-clamp-1">
+              <div className="text-sm sm:text-base font-bold leading-snug tracking-tight text-slate-950 hover:text-[#ea580c] transition-colors truncate">
                 {displayTitle}
               </div>
             </Link>
@@ -274,33 +323,18 @@ export function VehicleCard({
       data-vehicle-id={vehicle.id}
       className="min-w-0 w-full h-full bg-white rounded-2xl border border-slate-200/90 shadow-xs hover:shadow-lg hover:border-[#ea580c]/30 transition-all duration-200 group flex flex-col overflow-hidden"
     >
-      {/* 1. Vehicle Image Container (full vehicle visible via object-contain on clean white backdrop) */}
-      <div className="relative w-full aspect-[16/10] bg-white overflow-hidden">
-        <Link
-          href={detailHref}
-          className="absolute inset-0 z-10 flex items-center justify-center"
-          aria-label={displayTitle}
-        >
-          <VehicleImage
-            src={vehicle.imageUrl}
-            alt={displayTitle}
-            fill
-            priority={priority}
-            fetchPriority={priority ? "high" : "auto"}
-            sizes="(max-width: 640px) 100vw, (max-width: 1024px) 50vw, 25vw"
-            className="object-contain object-center p-2.5 sm:p-3"
-          />
-        </Link>
-
-        {/* Top Right: Favourite Heart Button */}
-        <div className="absolute top-3 right-3 z-20">
-          <SavedVehicleButton
-            vehicleId={vehicle.id}
-            initialSaved={saved}
-            className="!h-9 !w-9 !min-h-0 !min-w-0 bg-white/95 border-slate-200/80 shadow-sm"
-          />
-        </div>
-      </div>
+      {/* 1. Full-Bleed White Vehicle Image Header (aspect-[7/5], zero inner padding) */}
+      <VehicleCardImageFrame
+        src={safeImageUrl}
+        alt={displayTitle}
+        detailHref={detailHref}
+        priority={priority}
+        sizes="(max-width: 640px) 100vw, (max-width: 1024px) 50vw, (max-width: 1440px) 33vw, 25vw"
+        containerClassName="w-full"
+        vehicleId={vehicle.id}
+        saved={saved}
+        showSaveButton
+      />
 
       {/* 2. Card Body: Daily/Weekly Pricing on ONE Horizontal Row, Vehicle Name, Location, CTA */}
       <div className="flex flex-1 flex-col px-3.5 pb-3.5 pt-2 bg-white">
@@ -312,7 +346,7 @@ export function VehicleCard({
           {hasDailyRate ? (
             <div
               data-testid="daily-rate-badge"
-              className="flex items-center justify-center gap-1 rounded-lg bg-[#EFF4FA] border border-slate-200/60 px-2 py-1.5 min-w-0 min-h-[34px] whitespace-nowrap"
+              className="flex items-center justify-center gap-1 rounded-lg bg-[#EFF4FA] border border-slate-200/60 px-2 py-1.5 min-w-0 min-h-[34px] overflow-hidden whitespace-nowrap"
             >
               <CalendarDays
                 className="h-3.5 w-3.5 text-[#2563EB] shrink-0"
@@ -333,7 +367,7 @@ export function VehicleCard({
           ) : (
             <div
               data-testid="daily-rate-missing"
-              className="flex items-center justify-center rounded-lg bg-slate-50 border border-slate-200/80 px-1.5 py-1.5 min-w-0 min-h-[34px] text-[10px] sm:text-[11px] font-medium text-slate-500 text-center"
+              className="flex items-center justify-center rounded-lg bg-slate-50 border border-slate-200/80 px-1.5 py-1.5 min-w-0 min-h-[34px] overflow-hidden text-[10px] sm:text-[11px] font-medium text-slate-500 text-center"
             >
               <span className="truncate">Daily: Not provided</span>
             </div>
@@ -342,7 +376,7 @@ export function VehicleCard({
           {hasWeeklyRate ? (
             <div
               data-testid="weekly-rate-badge"
-              className="flex items-center justify-center gap-1 rounded-lg bg-[#FFF3EB] border border-orange-200/60 px-2 py-1.5 min-w-0 min-h-[34px] whitespace-nowrap"
+              className="flex items-center justify-center gap-1 rounded-lg bg-[#FFF3EB] border border-orange-200/60 px-2 py-1.5 min-w-0 min-h-[34px] overflow-hidden whitespace-nowrap"
             >
               <CalendarDays
                 className="h-3.5 w-3.5 text-[#ea580c] shrink-0"
@@ -358,7 +392,7 @@ export function VehicleCard({
           ) : (
             <div
               data-testid="weekly-rate-missing"
-              className="flex items-center justify-center rounded-lg bg-slate-50 border border-slate-200/80 px-1.5 py-1.5 min-w-0 min-h-[34px] text-[10px] sm:text-[11px] font-medium text-slate-500 text-center"
+              className="flex items-center justify-center rounded-lg bg-slate-50 border border-slate-200/80 px-1.5 py-1.5 min-w-0 min-h-[34px] overflow-hidden text-[10px] sm:text-[11px] font-medium text-slate-500 text-center"
             >
               <span className="truncate">Weekly: Not provided</span>
             </div>
@@ -367,7 +401,7 @@ export function VehicleCard({
 
         {/* Vehicle Title (Year + Make + Model) */}
         <Link href={detailHref} className="block">
-          <div className="text-sm sm:text-base font-bold leading-snug tracking-tight text-slate-950 hover:text-[#ea580c] transition-colors line-clamp-1">
+          <div className="text-sm sm:text-base font-bold leading-snug tracking-tight text-slate-950 hover:text-[#ea580c] transition-colors truncate">
             {displayTitle}
           </div>
         </Link>

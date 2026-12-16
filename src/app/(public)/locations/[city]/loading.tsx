@@ -46,9 +46,9 @@ export default function CityLocationLoading() {
 
         <div className="grid gap-6 md:grid-cols-2 lg:grid-cols-3">
           {Array.from({ length: 9 }).map((_, i) => (
-            <div key={i} className="rounded-lg border border-border bg-card shadow-sm overflow-hidden">
-              <Skeleton className="h-48 w-full rounded-none" />
-              <div className="p-4 space-y-3">
+            <div key={i} className="rounded-2xl border border-slate-200/90 bg-white shadow-xs overflow-hidden">
+              <div className="aspect-[7/5] w-full bg-white border-b border-slate-100" />
+              <div className="p-3.5 space-y-3">
                 <Skeleton variant="text" className="h-5 w-3/4" />
                 <Skeleton variant="text" className="h-4 w-1/2" />
                 <div className="flex justify-between items-center pt-2">

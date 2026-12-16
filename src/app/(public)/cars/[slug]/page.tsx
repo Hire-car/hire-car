@@ -35,7 +35,7 @@ import {
   formatBranchCityState,
   getBranchBreadcrumbLocality,
 } from "@/lib/locations/format";
-import { resolveGalleryImages, buildStorageUrl, getVehicleImages } from "@/lib/image-utils";
+import { resolveGalleryImages, buildStorageUrl, getVehicleImages, sortVehicleImages } from "@/lib/image-utils";
 
 export const revalidate = 3600;
 
@@ -68,9 +68,7 @@ export async function generateMetadata({
   });
 
   const images = (data.vehicle_images as unknown as { storage_path: string; approved: boolean; sort_order: number }[]) ?? [];
-  const firstApproved = images
-    .filter((img) => img.approved)
-    .sort((a, b) => a.sort_order - b.sort_order)[0];
+  const firstApproved = sortVehicleImages(images).find((img) => img.approved);
   const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL!;
   const ogImage = firstApproved
     ? buildStorageUrl(supabaseUrl, firstApproved)

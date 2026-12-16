@@ -2,14 +2,22 @@
  * @vitest-environment jsdom
  */
 import { describe, it, expect, afterEach, afterAll } from "vitest";
-import { render, cleanup } from "@testing-library/react";
+import { render, cleanup, fireEvent } from "@testing-library/react";
 import fs from "fs";
 import path from "path";
 import { VehicleCard } from "@/components/vehicle-card";
 import { VehicleImage, sanitizeVehicleImageClassName } from "@/components/vehicle-image";
 import { ImageGallery } from "@/components/image-gallery";
+import { ImageWithFallback } from "@/components/image-with-fallback";
 import customImageLoader from "@/lib/image-loader";
-import { buildStorageUrl, normalizeVehicleImageUrl } from "@/lib/image-utils";
+import {
+  buildStorageUrl,
+  getVehicleImages,
+  normalizeVehicleImageUrl,
+  resolveGalleryImages,
+  resolveVehicleImage,
+  sortVehicleImages,
+} from "@/lib/image-utils";
 import type { Vehicle } from "@/lib/types";
 
 // Base vehicle fixture
@@ -316,7 +324,7 @@ describe("Global Vehicle Image System — Full-Image Display & Regression Protec
 
     it("ensures src/components/vehicle-card.tsx never uses object-cover or hover-scale on vehicle photos", () => {
       const cardSource = fs.readFileSync(path.join(rootDir, "src/components/vehicle-card.tsx"), "utf-8");
-      
+
       // Hero image and compact image must use object-contain
       expect(cardSource).toContain("object-contain object-center");
 
@@ -333,7 +341,7 @@ describe("Global Vehicle Image System — Full-Image Display & Regression Protec
 
     it("ensures src/lib/image-loader.ts enforces resize=contain and bans resize=cover", () => {
       const loaderSource = fs.readFileSync(path.join(rootDir, "src/lib/image-loader.ts"), "utf-8");
-      
+
       expect(loaderSource).toContain('url.searchParams.set("resize", "contain")');
       expect(loaderSource).not.toContain('resize=cover');
       expect(loaderSource).not.toContain('"resize", "cover"');
@@ -342,7 +350,7 @@ describe("Global Vehicle Image System — Full-Image Display & Regression Protec
 
     it("ensures src/components/image-gallery.tsx never uses object-cover for main, thumbnail, or modal images", () => {
       const gallerySource = fs.readFileSync(path.join(rootDir, "src/components/image-gallery.tsx"), "utf-8");
-      
+
       // Foreground vehicle images must not use object-cover
       const allLines = gallerySource
         .split("\n");
@@ -357,7 +365,7 @@ describe("Global Vehicle Image System — Full-Image Display & Regression Protec
 
     it("ensures src/app/vendor/vehicles/vehicle-form.tsx uses object-contain on photo previews", () => {
       const formSource = fs.readFileSync(path.join(rootDir, "src/app/vendor/vehicles/vehicle-form.tsx"), "utf-8");
-      
+
       expect(formSource).toContain('className="object-contain p-1"');
       expect(formSource).not.toContain('className="object-cover');
     });
@@ -387,10 +395,10 @@ describe("Global Vehicle Image System — Full-Image Display & Regression Protec
         unmount();
       }
 
-      // Compact variant aligns with unified aspect-[16/10] card framing
+      // Compact variant aligns with unified full-bleed white aspect-[7/5] card framing
       const compactRender = render(<VehicleCard vehicle={mockVehicle} variant="compact" />);
       try {
-        expect(compactRender.container.querySelector(".aspect-\\[16\\/10\\]")).not.toBeNull();
+        expect(compactRender.container.querySelector(".aspect-\\[7\\/5\\]")).not.toBeNull();
       } finally {
         compactRender.unmount();
       }
@@ -469,6 +477,142 @@ describe("Global Vehicle Image System — Full-Image Display & Regression Protec
 
       const layoutSource = fs.readFileSync(path.join(rootDir, "src/app/layout.tsx"), "utf-8");
       expect(layoutSource).toContain("updateViaCache: 'none'");
+    });
+
+    it("enforces full-bleed white aspect-[7/5] frame with zero inner padding, clean white placeholder, and pill/title truncation across all VehicleCard variants", () => {
+      const cardSource = fs.readFileSync(path.join(rootDir, "src/components/vehicle-card.tsx"), "utf-8");
+      expect(cardSource).toContain("shrink-0");
+      expect(cardSource).toContain("aspect-[7/5]");
+      expect(cardSource).toContain("normalizeVehicleImageUrl(vehicle.imageUrl");
+      expect(cardSource).not.toContain("aspect-[16/10]");
+      expect(cardSource).not.toContain("p-2.5 sm:p-3");
+
+      const variants: Array<"default" | "grid" | "featured" | "list" | "compact"> = [
+        "default",
+        "grid",
+        "featured",
+        "list",
+        "compact",
+      ];
+      variants.forEach((variant) => {
+        const { container, unmount } = render(<VehicleCard vehicle={mockVehicle} variant={variant} />);
+        try {
+          const frame = container.querySelector(".aspect-\\[7\\/5\\]");
+          expect(frame).not.toBeNull();
+          expect(frame?.className).toContain("bg-white");
+          expect(frame?.className).not.toMatch(/\bp-[0-9]/);
+          expect(frame?.className).not.toContain("bg-slate-100");
+        } finally {
+          unmount();
+        }
+      });
+
+      const staleVehicle: Vehicle = {
+        ...mockVehicle,
+        imageUrl: "https://xyz.supabase.co/storage/v1/render/image/public/vehicle-images/suv.jpg?width=800&resize=cover",
+      };
+      const staleRender = render(<VehicleCard vehicle={staleVehicle} />);
+      const img = staleRender.container.querySelector("img");
+      expect(img).not.toBeNull();
+      expect(img?.getAttribute("src")).toBe("https://xyz.supabase.co/storage/v1/object/public/vehicle-images/suv.jpg");
+      expect(img?.className).not.toMatch(/\bp-[0-9]/);
+
+      const weeklyMissingSpan = staleRender.container.querySelector('[data-testid="weekly-rate-missing"] span');
+      expect(weeklyMissingSpan?.className).toContain("truncate");
+
+      // Missing/placeholder images render clean white SVG silhouette instead of grey slab JPEG
+      const emptyRender = render(<VehicleCard vehicle={{ ...mockVehicle, imageUrl: "   " }} />);
+      expect(emptyRender.container.querySelector("img")).toBeNull();
+      const whitePlaceholder = emptyRender.container.querySelector(
+        `[role="img"][aria-label="${mockVehicle.title}"]`,
+      );
+      expect(whitePlaceholder).not.toBeNull();
+      expect(whitePlaceholder?.className).toContain("bg-white");
+      expect(whitePlaceholder?.className).not.toContain("bg-slate-100");
+      expect(whitePlaceholder?.querySelector("svg")).not.toBeNull();
+
+      const explicitPlaceholderRender = render(
+        <VehicleCard vehicle={{ ...mockVehicle, imageUrl: "/vehicle-placeholder.jpg" }} />,
+      );
+      expect(explicitPlaceholderRender.container.querySelector("img")).toBeNull();
+      const explicitFallback = explicitPlaceholderRender.container.querySelector(
+        `[role="img"][aria-label="${mockVehicle.title}"]`,
+      );
+      expect(explicitFallback?.className).toContain("bg-white");
+    });
+
+    it("renders ImageWithFallback placeholder on empty src and resets errored state when src changes", () => {
+      const emptyResult = render(<ImageWithFallback src="   " alt="2023 Hyundai i30" fill />);
+      expect(emptyResult.container.querySelector("img")).toBeNull();
+      const emptyFallback = emptyResult.container.querySelector('[role="img"][aria-label="2023 Hyundai i30"]');
+      expect(emptyFallback).not.toBeNull();
+      expect(emptyFallback?.className).toContain("bg-white");
+      expect(emptyFallback?.className).not.toContain("bg-slate-100");
+
+      const errorResult = render(
+        <ImageWithFallback
+          src="https://example.com/broken-car.jpg"
+          alt="Broken Car Photo"
+          fill
+          className="object-contain object-center"
+        />,
+      );
+      const img = errorResult.container.querySelector("img");
+      expect(img).not.toBeNull();
+      fireEvent.error(img!);
+      expect(errorResult.container.querySelector('[role="img"][aria-label="Broken Car Photo"]')).not.toBeNull();
+
+      errorResult.rerender(
+        <ImageWithFallback
+          src="https://example.com/recovered-car.jpg"
+          alt="Recovered Car Photo"
+          fill
+          className="object-contain object-center"
+        />,
+      );
+      expect(errorResult.container.querySelector("img")?.getAttribute("src")).toContain("recovered-car.jpg");
+    });
+
+    it("falls back safely in ImageGallery thumbnails on image error", () => {
+      const { container } = render(
+        <ImageGallery
+          images={[
+            { id: "1", url: "https://example.com/front.jpg", alt_text: "Front angle" },
+            { id: "2", url: "https://example.com/broken-thumb.jpg", alt_text: "Interior angle" },
+          ]}
+        />,
+      );
+      const imgs = container.querySelectorAll("img");
+      expect(imgs.length).toBeGreaterThanOrEqual(2);
+      const thumbImg = Array.from(imgs).find((el) => el.getAttribute("alt")?.includes("Interior angle"));
+      expect(thumbImg).toBeDefined();
+      fireEvent.error(thumbImg!);
+      expect(container.querySelector('[role="img"][aria-label="Interior angle"]')).not.toBeNull();
+    });
+
+    it("deterministically sorts vehicle images by sort_order then storage_path and normalizes custom URLs", () => {
+      const unsorted = [
+        { id: "b", storage_path: "z-front.jpg", approved: true, sort_order: 0, alt_text: "Z Front" },
+        { id: "a", storage_path: "a-hero.jpg", approved: true, sort_order: 0, alt_text: "A Hero" },
+        { id: "c", storage_path: "b-rear.jpg", approved: true, sort_order: 1, alt_text: "B Rear" },
+      ];
+      expect(sortVehicleImages(unsorted).map((i) => i.id)).toEqual(["a", "b", "c"]);
+      expect(resolveVehicleImage("https://demo.supabase.co", unsorted)).toBe(
+        "https://demo.supabase.co/storage/v1/object/public/vehicle-images/a-hero.jpg",
+      );
+      expect(resolveGalleryImages("https://demo.supabase.co", unsorted, "Test Car").map((i) => i.id)).toEqual([
+        "a",
+        "b",
+        "c",
+      ]);
+
+      const custom = getVehicleImages({
+        title: "Demo SUV",
+        featuredImage: "https://images.unsplash.com/photo-123?auto=format&fit=crop&crop=entropy&w=1200",
+      });
+      expect(custom[0]?.url).toContain("fit=max");
+      expect(custom[0]?.url).not.toContain("fit=crop");
+      expect(custom[0]?.url).not.toContain("crop=");
     });
   });
 });

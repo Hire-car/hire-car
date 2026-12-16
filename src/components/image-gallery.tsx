@@ -1,7 +1,6 @@
 "use client";
 
 import { useState, useRef, useCallback } from "react";
-import Image from "next/image";
 import { ImageWithFallback } from "@/components/image-with-fallback";
 import { ChevronLeft, ChevronRight, ImageIcon, Maximize2, X } from "lucide-react";
 import { useSwipeGesture } from "@/hooks/use-swipe-gesture";
@@ -81,6 +80,7 @@ export function ImageGallery({ images, vehicleId }: { images: GalleryImage[], ve
             src={images[currentIndex].url}
             alt={images[currentIndex].alt_text || "Vehicle Image"}
             fill
+            cleanPlaceholder
             priority={currentIndex === 0}
             fetchPriority={currentIndex === 0 ? "high" : "auto"}
             sizes="(max-width: 768px) 100vw, (max-width: 1024px) 100vw, 820px"
@@ -134,7 +134,7 @@ export function ImageGallery({ images, vehicleId }: { images: GalleryImage[], ve
                   index === currentIndex ? "border-[#FF5F00] opacity-100 shadow-sm" : "border-slate-200 opacity-60 hover:opacity-100"
                 }`}
               >
-                <Image
+                <ImageWithFallback
                   src={img.url}
                   alt={img.alt_text || "Thumbnail"}
                   fill
@@ -161,7 +161,7 @@ export function ImageGallery({ images, vehicleId }: { images: GalleryImage[], ve
 
           {/* Modal Main Image */}
           <div className="relative h-full max-h-[85vh] w-full max-w-7xl p-4 flex items-center justify-center mt-8">
-            <Image
+            <ImageWithFallback
               src={images[currentIndex].url}
               alt={images[currentIndex].alt_text || "Full screen vehicle image"}
               fill
