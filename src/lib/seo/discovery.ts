@@ -1,6 +1,7 @@
 import { createAdminClient } from "@/lib/supabase/admin";
 import { unstable_cache } from "next/cache";
-import { VEHICLE_CATEGORIES, categoryToSlug, type VehicleCategory } from "./categories";
+import { getActiveSubscribedOrgIds } from "@/lib/billing/subscription-visibility";
+import { categoryToSlug, type VehicleCategory } from "./categories";
 import { cityToSlug } from "./slugs";
 import {
   isIndexableCity,
@@ -11,22 +12,41 @@ import { getAllCuratedSuburbs } from "./suburbs";
 
 type VehicleRow = {
   category: string;
-  branches: { city: string; state: string; status: string } | null;
+  organization_id?: string | null;
+  is_deleted?: boolean | null;
+  is_public?: boolean | null;
+  branches: { city: string; state: string; status: string; is_deleted?: boolean | null } | null;
 };
 
 const getCachedApprovedVehiclesWithBranches = unstable_cache(
   async (): Promise<VehicleRow[]> => {
     const supabase = createAdminClient();
-    const { data } = await supabase
+    let res = await supabase
       .from("vehicles")
-      .select("category, branches!inner(city, state, status)")
+      .select("category, organization_id, is_deleted, is_public, branches!inner(city, state, status, is_deleted)")
       .eq("status", "approved")
       .eq("branches.status", "approved");
 
-    return (data ?? []) as unknown as VehicleRow[];
+    if (res.error) {
+      res = (await supabase
+        .from("vehicles")
+        .select("category, organization_id, branches!inner(city, state, status)")
+        .eq("status", "approved")
+        .eq("branches.status", "approved")) as typeof res;
+    }
+
+    const base = ((res.data ?? []) as unknown as VehicleRow[]).filter(
+      (v) => v.is_deleted !== true && v.is_public !== false && v.branches?.is_deleted !== true,
+    );
+    const orgIds = base.map((v) => v.organization_id).filter((id): id is string => Boolean(id));
+    const activeOrgIds = orgIds.length > 0 ? await getActiveSubscribedOrgIds(supabase, orgIds) : null;
+
+    return activeOrgIds
+      ? base.filter((v) => !v.organization_id || activeOrgIds.has(v.organization_id))
+      : base;
   },
-  ["approved-vehicles-branches"],
-  { revalidate: 3600 } // Cache for 1 hour
+  ["approved-vehicles-branches-v2"],
+  { revalidate: 3600, tags: ["vehicles", "public"] } // Cache for 1 hour
 );
 
 const getCachedBranchCounts = unstable_cache(

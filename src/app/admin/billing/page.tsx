@@ -7,6 +7,10 @@ import {
   resolveCanonicalVendorIdentity,
   type RawVendorIdentity,
 } from "@/lib/admin/vendor-identity";
+import {
+  getEffectiveSubscriptionStatusLabel,
+  isOrganizationListingsVisible,
+} from "@/lib/billing/subscription-visibility";
 import { AdminBillingTable, type BillingRow } from "./billing-table";
 
 export const metadata = {
@@ -93,6 +97,19 @@ export function mapSubscriptionRowToBillingRow(sub: RawBillingSubscriptionRow): 
     paymentSource: sub.payment_source,
     stripeSubscriptionId: sub.stripe_subscription_id,
   });
+  const effectiveStatus = getEffectiveSubscriptionStatusLabel({
+    status: sub.status,
+    current_period_end: sub.current_period_end,
+  });
+  const listingsVisible = isOrganizationListingsVisible(
+    {
+      status: sub.status,
+      payment_source: sub.payment_source,
+      stripe_subscription_id: sub.stripe_subscription_id,
+      current_period_end: sub.current_period_end,
+    },
+    vendor.vendorStatus,
+  );
 
   return {
     id: sub.id,
@@ -100,7 +117,8 @@ export function mapSubscriptionRowToBillingRow(sub: RawBillingSubscriptionRow): 
     vendor_name: vendor.vendorName,
     vendor_status: vendor.vendorStatus,
     plan_code: sub.plan_code ?? "unknown",
-    status: sub.status ?? "unknown",
+    status: effectiveStatus,
+    listings_visible: listingsVisible,
     billing_source: billingSource.kind,
     billing_source_label: billingSource.label,
     stripe_subscription_id: sub.stripe_subscription_id ?? null,
