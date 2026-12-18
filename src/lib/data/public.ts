@@ -97,6 +97,10 @@ export const getCachedVehicleDetails = unstable_cache(
         .limit(20)
     ]);
 
+    if (effectivePlan.status === "expired" && effectivePlan.requiresPayment) {
+      return null;
+    }
+
     return {
       vehicle,
       vendorSub: effectivePlan.planCode

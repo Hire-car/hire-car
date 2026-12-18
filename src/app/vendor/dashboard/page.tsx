@@ -1,4 +1,4 @@
-/* eslint-disable @typescript-eslint/no-unused-vars, @typescript-eslint/no-explicit-any */
+/* eslint-disable @typescript-eslint/no-explicit-any */
 import { Suspense } from "react";
 import Link from "next/link";
 import { redirect } from "next/navigation";
@@ -11,10 +11,11 @@ import {
   fetchVendorContextFromDb,
   invalidateVendorContext,
 } from "@/lib/data/vendor";
-import { 
-  Car, BarChart3, MessageSquare, TrendingUp, 
+import { getEffectiveVendorPlan } from "@/lib/billing/get-effective-plan";
+import {
+  Car, BarChart3, MessageSquare, TrendingUp,
   GitBranch, CreditCard, ArrowRight, Bell,
-  CheckCircle, Clock, XCircle, Zap
+  CheckCircle, Clock, XCircle, Zap, AlertTriangle
 } from "lucide-react";
 
 export const metadata = {
@@ -30,10 +31,14 @@ async function DashboardContent({
   userId: string;
   welcome?: boolean;
 }) {
-  const metrics = await getDashboardMetrics(organization.id, userId);
+  const [metrics, effectivePlan] = await Promise.all([
+    getDashboardMetrics(organization.id, userId),
+    getEffectiveVendorPlan({ organizationId: organization.id }),
+  ]);
 
   const isApproved = organization.status === "approved";
-  const hasActiveSubscription = metrics.planCode !== null;
+  const hasActiveSubscription = metrics.planCode !== null && !effectivePlan.requiresPayment;
+  const isExpiredPlan = !hasActiveSubscription && effectivePlan.status === "expired";
 
   const quickActions = [
     { label: "Add Vehicle", href: hasActiveSubscription ? "/vendor/vehicles" : "/vendor/billing", icon: Car, color: "text-amber-600 bg-amber-50 hover:bg-amber-100" },
@@ -58,8 +63,35 @@ async function DashboardContent({
         </div>
       )}
 
+      {/* Expired Plan Banner */}
+      {isExpiredPlan && (
+        <div
+          role="alert"
+          data-testid="vendor-dashboard-expired-banner"
+          className="rounded-2xl border border-red-200 bg-red-50 p-6 shadow-sm flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between"
+        >
+          <div className="flex items-start gap-3">
+            <AlertTriangle className="h-6 w-6 text-red-600 shrink-0 mt-0.5" />
+            <div>
+              <h3 className="text-base font-bold text-red-900">
+                Subscription Expired — Your listings are currently hidden
+              </h3>
+              <p className="mt-1 text-sm text-red-700">
+                Your plan has expired. Renew your subscription to reactivate your listings immediately.
+              </p>
+            </div>
+          </div>
+          <Link
+            href="/vendor/billing"
+            className="inline-flex shrink-0 items-center gap-2 rounded-xl bg-red-600 px-5 py-3 text-sm font-bold text-white shadow-sm hover:bg-red-700 transition-colors"
+          >
+            Renew Plan
+          </Link>
+        </div>
+      )}
+
       {/* High-Converting Upsell Banner */}
-      {!hasActiveSubscription && (
+      {!hasActiveSubscription && !isExpiredPlan && (
         <div className="relative overflow-hidden rounded-2xl bg-slate-950 p-8 shadow-xl border border-white/5">
           {/* Subtle orange accent line */}
           <div className="absolute top-0 left-0 right-0 h-0.5 bg-gradient-to-r from-primary via-orange-400 to-transparent" />
@@ -119,10 +151,16 @@ async function DashboardContent({
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
         <MetricCard
           label="Active Listings"
-          value={String(metrics.activeListings)}
-          helper={metrics.pendingListings > 0 ? `${metrics.pendingListings} pending approval` : "Live & searchable"}
+          value={String(hasActiveSubscription ? metrics.activeListings : 0)}
+          helper={
+            !hasActiveSubscription
+              ? "Hidden — subscription expired/inactive"
+              : metrics.pendingListings > 0
+                ? `${metrics.pendingListings} pending approval`
+                : "Live & searchable"
+          }
           icon="car"
-          accent="emerald"
+          accent={hasActiveSubscription ? "emerald" : "amber"}
         />
         <Link href="/vendor/leads" className="block group">
           <div className={`h-full transition-all rounded-2xl ${metrics.newLeads > 0 ? "ring-2 ring-blue-500/50" : ""}`}>

@@ -31,6 +31,7 @@ const STATUS_CONFIG = {
   trialing: { label: "Payment Required", icon: Clock, cls: "bg-amber-100 text-amber-700 border-amber-200" },
   past_due: { label: "Past Due", icon: AlertTriangle, cls: "bg-red-100 text-red-700 border-red-200" },
   canceled: { label: "Canceled", icon: AlertTriangle, cls: "bg-slate-100 text-slate-600 border-slate-200" },
+  expired: { label: "Expired", icon: AlertTriangle, cls: "bg-red-100 text-red-700 border-red-200" },
   unpaid: { label: "Unpaid", icon: AlertTriangle, cls: "bg-red-100 text-red-700 border-red-200" },
   incomplete: { label: "Incomplete", icon: Clock, cls: "bg-amber-100 text-amber-700 border-amber-200" },
 } as const;

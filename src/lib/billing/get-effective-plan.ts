@@ -66,7 +66,7 @@ function isMissingSchemaError(
 function isSubscriptionExpired(currentPeriodEnd?: string | null): boolean {
   if (!currentPeriodEnd) return false;
   const periodEndMs = new Date(currentPeriodEnd).getTime();
-  return periodEndMs > 0 && periodEndMs < Date.now();
+  return periodEndMs > 0 && periodEndMs <= Date.now();
 }
 
 function formatFallbackPlanName(planCode: string): string {
@@ -269,6 +269,27 @@ export async function getEffectiveVendorPlan({
     branchId ? queryBranchSubscriptionByBranchId(supabase, branchId) : Promise.resolve(null),
     queryOrgSubscription(supabase, organizationId),
   ]);
+
+  // If the organization's subscription has an explicit expiry date that has passed,
+  // fail closed immediately (branch_subscriptions MUST NOT override an expired plan).
+  // When current_period_end is NULL on manual_offline, isSubscriptionExpired returns false (active indefinitely).
+  if (orgSub && isSubscriptionExpired(orgSub.current_period_end)) {
+    return {
+      plan: null,
+      planCode: null,
+      planName: null,
+      vehicleLimit: null,
+      status: orgSub.status === "active" ? "expired" : (orgSub.status ?? "expired"),
+      source: "none",
+      requiresPayment: true,
+      paymentSource: null,
+      currentPeriodEnd: orgSub.current_period_end ?? null,
+      cancelAtPeriodEnd: Boolean(orgSub.cancel_at_period_end),
+      billingInterval: orgSub.billing_interval ?? null,
+      stripeCustomerId: orgSub.stripe_customer_id ?? null,
+      stripeSubscriptionId: orgSub.stripe_subscription_id ?? null,
+    };
+  }
 
   if (branchSub && branchSub.status === "active" && branchSub.plan_code) {
     const plan = await resolvePlanDetails(supabase, branchSub.plan_code);

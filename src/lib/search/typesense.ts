@@ -464,11 +464,52 @@ async function fallbackDatabaseSearch(
     return { vehicles: [], total: 0, page, facetCounts: {} };
   }
 
-  const rows = (data ?? []).filter((v) => {
+  let rows = (data ?? []).filter((v) => {
     const vDeleted = (v as { is_deleted?: boolean | null }).is_deleted === true;
     const bDeleted = (v.branches as unknown as { is_deleted?: boolean | null } | null)?.is_deleted === true;
     return !vDeleted && !bDeleted;
   });
+
+  // Hide vehicles belonging to organizations whose subscription expiry date has elapsed
+  const candidateOrgIds = Array.from(
+    new Set(
+      rows
+        .map((v) => (v.organizations as unknown as { id?: string | null } | null)?.id)
+        .filter((id): id is string => Boolean(id)),
+    ),
+  );
+  if (candidateOrgIds.length > 0) {
+    try {
+      const subRes = await supabase
+        .from("subscriptions")
+        .select("organization_id, status, current_period_end")
+        .in("organization_id", candidateOrgIds);
+      if (!subRes.error && Array.isArray(subRes.data)) {
+        const nowMs = Date.now();
+        const expiredOrgIds = new Set<string>();
+        for (const s of subRes.data as Array<{
+          organization_id: string;
+          status?: string | null;
+          current_period_end?: string | null;
+        }>) {
+          if (s.current_period_end) {
+            const endMs = new Date(s.current_period_end).getTime();
+            if (Number.isFinite(endMs) && endMs > 0 && endMs <= nowMs) {
+              expiredOrgIds.add(s.organization_id);
+            }
+          }
+        }
+        if (expiredOrgIds.size > 0) {
+          rows = rows.filter((v) => {
+            const oid = (v.organizations as unknown as { id?: string | null } | null)?.id;
+            return !oid || !expiredOrgIds.has(oid);
+          });
+        }
+      }
+    } catch {
+      // Non-fatal in minimal test mocks without subscriptions table
+    }
+  }
 
   // Aggregate approved-review ratings across eligible vehicles in one batch query
   const ratingInfo: Record<string, { avg: number; count: number }> = {};

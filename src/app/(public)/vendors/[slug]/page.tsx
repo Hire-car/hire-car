@@ -23,6 +23,7 @@ import { Card, CardContent } from "@/components/ui/card";
 import { EmptyState } from "@/components/empty-state";
 import { VendorProfileHeader } from "@/components/vendor-profile-header";
 import { createAdminClient } from "@/lib/supabase/admin";
+import { getEffectiveVendorPlan } from "@/lib/billing/get-effective-plan";
 import type { Vehicle } from "@/lib/types";
 import { buildOrganizationSchema, buildAutoRentalSchema, buildFaqSchema, serializeSchemas } from "@/lib/seo";
 import { safeUnstableCache } from "@/lib/cache/safe-cache";
@@ -169,6 +170,10 @@ async function getVendorAndFleet(slug: string): Promise<{ vendor: VendorData; fl
 const getVendorVehicles = safeUnstableCache(
   async function getVendorVehicles(organizationId: string): Promise<Vehicle[]> {
     const supabase = createAdminClient();
+    const effectivePlan = await getEffectiveVendorPlan({ organizationId, supabase });
+    if (effectivePlan.status === "expired" && effectivePlan.requiresPayment) {
+      return [];
+    }
     const selectFull = `
       id, slug, title, make, model, year, seats, fuel, transmission, category,
       price_per_day_aud, offer_price_aud, weekly_rate_aud, status, is_deleted, instant_book, no_hidden_fees,
