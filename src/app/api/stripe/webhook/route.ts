@@ -6,6 +6,7 @@ import {
 import { getStripe, getStripePrice } from "@/lib/billing/stripe";
 import { enqueueFailedCancellation } from "@/lib/billing/cancellation-recovery";
 import { invalidateVendorMetrics } from "@/lib/data/vendor";
+import { invalidateAdminVendorAndBillingCaches } from "@/lib/admin/vendor-identity";
 import {
   approveOrganizationIfEligible,
   getInvoiceSubscriptionId,
@@ -726,14 +727,19 @@ async function processStripeEvent(
             `[stripe-webhook] Skipping stale invoice event ${event.id} for subscription ${subscriptionId}`,
           );
         } else if (subscription) {
+          const invoiceUpdate: Record<string, unknown> = {
+            status: "active",
+            current_period_end: new Date(invoice.period_end * 1000).toISOString(),
+            updated_at: new Date().toISOString(),
+          };
+          if (typeof invoice.period_start === "number" && Number.isFinite(invoice.period_start) && invoice.period_start > 0) {
+            invoiceUpdate.current_period_start = new Date(invoice.period_start * 1000).toISOString();
+          }
           await supabase
             .from("subscriptions")
-            .update({
-              status: "active",
-              current_period_end: new Date(invoice.period_end * 1000).toISOString(),
-              updated_at: new Date().toISOString(),
-            })
+            .update(invoiceUpdate)
             .eq("stripe_subscription_id", subscriptionId);
+          invalidateAdminVendorAndBillingCaches(subscription.organization_id);
         }
       }
 
@@ -780,6 +786,7 @@ async function processStripeEvent(
               updated_at: new Date().toISOString(),
             })
             .eq("stripe_subscription_id", subscriptionId);
+          invalidateAdminVendorAndBillingCaches(subscription.organization_id);
         }
       }
       break;
@@ -874,6 +881,7 @@ async function processStripeEvent(
           .maybeSingle();
 
         if (updatedSub) {
+          invalidateAdminVendorAndBillingCaches(updatedSub.organization_id);
           if (mappedStatus === "canceled") {
             // Mark subscription canceled; do not grant active entitlement without payment
             await supabase
@@ -1021,6 +1029,7 @@ async function processStripeEvent(
       }
 
       invalidateVendorMetrics(targetSub.organization_id);
+      invalidateAdminVendorAndBillingCaches(targetSub.organization_id);
 
       // Revert organization to Starter plan entitlement.
       // Organization remains approved; existing inventory is preserved.

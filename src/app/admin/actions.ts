@@ -114,15 +114,19 @@ export async function moderateVendor(rawAction: string, rawVendorId: string, raw
   }
 
   revalidatePath("/admin/vendors");
+  revalidatePath("/admin/billing");
+  revalidatePath("/admin/subscriptions");
   revalidatePath("/admin");
   revalidatePath("/search");
   revalidatePath("/");
   revalidatePath("/vendors");
   revalidatePath("/vendors/[slug]", "page");
   safeRevalidateTag("admin-vendors");
+  safeRevalidateTag("admin-billing");
   safeRevalidateTag("vendors");
   safeRevalidateTag("admin-branches");
   safeRevalidateTag("admin-subscriptions");
+  safeRevalidateTag("subscriptions");
   safeRevalidateTag("vehicles");
   safeRevalidateTag("public");
   safeRevalidateTag("featured");

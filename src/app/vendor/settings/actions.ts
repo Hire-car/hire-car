@@ -6,6 +6,7 @@ import { revalidatePath } from "next/cache";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { requireUser } from "@/lib/security/auth";
 import { ensureUserCanManageOrganization } from "@/lib/data/vendor";
+import { invalidateAdminVendorAndBillingCaches } from "@/lib/admin/vendor-identity";
 import { z } from "zod";
 
 const faqItemSchema = z.object({
@@ -130,6 +131,8 @@ export async function updateOrganizationProfile(prevState: any, formData: FormDa
   });
 
   revalidatePath("/vendor/settings");
+  revalidatePath("/vendors", "layout");
+  invalidateAdminVendorAndBillingCaches(organizationId);
   return { success: true, error: null };
 }
 
@@ -188,6 +191,8 @@ export async function updateBrandProfile(prevState: any, formData: FormData) {
   }
 
   revalidatePath("/vendor/settings");
+  revalidatePath("/vendors", "layout");
+  invalidateAdminVendorAndBillingCaches(organizationId);
   return { success: true, error: null };
 }
 

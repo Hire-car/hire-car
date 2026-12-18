@@ -1,50 +1,120 @@
 import { requireAdmin } from "@/lib/security/auth";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { safeUnstableCache } from "@/lib/cache/safe-cache";
-import { AdminBillingTable } from "./billing-table";
+import {
+  CANONICAL_VENDOR_IDENTITY_SELECT,
+  classifyBillingSource,
+  resolveCanonicalVendorIdentity,
+  type RawVendorIdentity,
+} from "@/lib/admin/vendor-identity";
+import { AdminBillingTable, type BillingRow } from "./billing-table";
 
 export const metadata = {
   title: "Billing Overview",
 };
 
+type RawBillingSubscriptionRow = {
+  id: string;
+  organization_id?: string | null;
+  plan_code: string | null;
+  status: string | null;
+  payment_source?: string | null;
+  stripe_customer_id?: string | null;
+  stripe_subscription_id?: string | null;
+  current_period_start?: string | null;
+  current_period_end?: string | null;
+  billing_interval?: string | null;
+  cancel_at_period_end?: boolean | null;
+  created_at: string;
+  organizations: RawVendorIdentity | RawVendorIdentity[] | null;
+};
+
+function isMissingColumnError(
+  error: { code?: string | null; message?: string | null } | null | undefined,
+): boolean {
+  if (!error) return false;
+  return (
+    error.code === "42703" ||
+    error.code === "PGRST204" ||
+    Boolean(error.message?.includes("payment_source") || error.message?.includes("does not exist"))
+  );
+}
+
 const getCachedBillingSubscriptions = safeUnstableCache(
-  async () => {
+  async (): Promise<RawBillingSubscriptionRow[]> => {
     const supabase = createAdminClient();
-    const { data: subscriptions, error } = await supabase
+    const fullSelect = `
+      id, organization_id, plan_code, status, payment_source,
+      stripe_customer_id, stripe_subscription_id,
+      current_period_start, current_period_end, billing_interval, cancel_at_period_end,
+      created_at,
+      organizations(${CANONICAL_VENDOR_IDENTITY_SELECT})
+    `;
+    const legacySelect = `
+      id, organization_id, plan_code, status,
+      stripe_customer_id, stripe_subscription_id,
+      current_period_start, current_period_end,
+      created_at,
+      organizations(${CANONICAL_VENDOR_IDENTITY_SELECT})
+    `;
+
+    const primary = await supabase
       .from("subscriptions")
-      .select(
-        `
-        id, plan_code, status, current_period_start, current_period_end, created_at,
-        organizations(id, name)
-      `,
-      )
+      .select(fullSelect)
       .order("created_at", { ascending: false })
       .limit(200);
 
-    if (error) {
-      throw new Error(`Failed to fetch subscriptions: ${error.message}`);
+    if (!primary.error) {
+      return (primary.data as unknown as RawBillingSubscriptionRow[]) ?? [];
     }
 
-    return subscriptions ?? [];
+    if (isMissingColumnError(primary.error)) {
+      const legacy = await supabase
+        .from("subscriptions")
+        .select(legacySelect)
+        .order("created_at", { ascending: false })
+        .limit(200);
+
+      if (legacy.error) {
+        throw new Error(`Failed to fetch subscriptions: ${legacy.error.message}`);
+      }
+      return (legacy.data as unknown as RawBillingSubscriptionRow[]) ?? [];
+    }
+
+    throw new Error(`Failed to fetch subscriptions: ${primary.error.message}`);
   },
-  ["admin-billing-page-v1"],
-  { revalidate: 60, tags: ["admin-billing", "subscriptions"] },
+  ["admin-billing-page-v2"],
+  { revalidate: 60, tags: ["admin-billing", "subscriptions", "admin-vendors", "vendors"] },
 );
+
+export function mapSubscriptionRowToBillingRow(sub: RawBillingSubscriptionRow): BillingRow {
+  const vendor = resolveCanonicalVendorIdentity(sub.organizations);
+  const billingSource = classifyBillingSource({
+    paymentSource: sub.payment_source,
+    stripeSubscriptionId: sub.stripe_subscription_id,
+  });
+
+  return {
+    id: sub.id,
+    vendor_id: vendor.vendorId ?? sub.organization_id ?? "",
+    vendor_name: vendor.vendorName,
+    vendor_status: vendor.vendorStatus,
+    plan_code: sub.plan_code ?? "unknown",
+    status: sub.status ?? "unknown",
+    billing_source: billingSource.kind,
+    billing_source_label: billingSource.label,
+    stripe_subscription_id: sub.stripe_subscription_id ?? null,
+    period_start: sub.current_period_start ?? "",
+    period_end: sub.current_period_end ?? "",
+    created_at: sub.created_at,
+  };
+}
 
 export default async function AdminBillingPage() {
   await requireAdmin();
 
   const subscriptions = await getCachedBillingSubscriptions();
-
-  const tableData = (subscriptions ?? []).map((sub) => ({
-    id: sub.id,
-    plan_code: sub.plan_code ?? "unknown",
-    status: sub.status ?? "unknown",
-    vendor_name: (sub.organizations as unknown as { name: string })?.name ?? "Unknown",
-    period_start: sub.current_period_start ?? "",
-    period_end: sub.current_period_end ?? "",
-    created_at: sub.created_at,
-  }));
+  const tableData: BillingRow[] = subscriptions.map(mapSubscriptionRowToBillingRow);
 
   return (
     <div className="space-y-6">
