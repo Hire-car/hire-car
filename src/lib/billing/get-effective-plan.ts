@@ -263,6 +263,7 @@ export async function getEffectiveVendorPlan({
   // Policy 2: Stripe / Org Subscription Single Source of Truth.
   // A canceled, past_due, unpaid, incomplete, unlinked, or expired org subscription
   // MUST fail closed immediately and can NEVER be overridden by branch_subscriptions.
+  // When current_period_end is NULL on manual_offline, it remains active indefinitely.
   if (orgSub && isOrgSubscriptionBlockingBranchOverride(orgSub)) {
     return {
       plan: null,

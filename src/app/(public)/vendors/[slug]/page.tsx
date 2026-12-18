@@ -165,13 +165,11 @@ async function getVendorAndFleet(slug: string): Promise<{ vendor: VendorData; fl
 const getVendorVehicles = safeUnstableCache(
   async function getVendorVehicles(organizationId: string): Promise<Vehicle[]> {
     const supabase = createAdminClient();
-
     // Policy 1 & 2: Hide vehicles on vendor storefront immediately when subscription is expired/canceled
     const effectivePlan = await getEffectiveVendorPlan({ organizationId, supabase });
     if (effectivePlan.requiresPayment || !effectivePlan.planCode) {
       return [];
     }
-
     const selectFull = `
       id, slug, title, make, model, year, seats, fuel, transmission, category,
       price_per_day_aud, offer_price_aud, weekly_rate_aud, status, is_deleted, is_public, instant_book, no_hidden_fees,

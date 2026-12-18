@@ -58,6 +58,7 @@ export function CreateVendorBranchModal({ plans }: CreateVendorBranchModalProps)
 
   // 3. Dynamic Plan Assignment from public.plans
   const [planCode, setPlanCode] = useState<string>(plans[0]?.code ?? "");
+  const [endDate, setEndDate] = useState<string>("");
 
   const resetForm = () => {
     setVendorName("");
@@ -69,6 +70,7 @@ export function CreateVendorBranchModal({ plans }: CreateVendorBranchModalProps)
     setBranchState("NSW");
     setBranchAddress("");
     setPlanCode(plans[0]?.code ?? "");
+    setEndDate("");
     setFormError(null);
   };
 
@@ -114,6 +116,7 @@ export function CreateVendorBranchModal({ plans }: CreateVendorBranchModalProps)
           status: "approved",
         },
         planCode,
+        endDate.trim() || null,
       );
 
       if (res.success) {
@@ -349,35 +352,57 @@ export function CreateVendorBranchModal({ plans }: CreateVendorBranchModalProps)
                 3. Subscription Plan
               </legend>
 
-              <div className="space-y-1 max-w-sm">
-                <label className="text-xs font-medium text-foreground block">
-                  Select Plan *
-                </label>
-                <Select
-                  value={planCode}
-                  onValueChange={(val) => {
-                    if (typeof val === "string") setPlanCode(val);
-                  }}
-                  disabled={plans.length === 0}
-                >
-                  <SelectTrigger
-                    aria-label="Select subscription plan for new branch"
-                    data-testid="create-vendor-plan-select"
-                    className="h-9 text-sm"
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className="space-y-1">
+                  <label className="text-xs font-medium text-foreground block">
+                    Select Plan *
+                  </label>
+                  <Select
+                    value={planCode}
+                    onValueChange={(val) => {
+                      if (typeof val === "string") setPlanCode(val);
+                    }}
+                    disabled={plans.length === 0}
                   >
-                    <SelectValue placeholder="Choose a plan..." />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {plans.map((plan) => (
-                      <SelectItem key={plan.code} value={plan.code}>
-                        {plan.name}
-                        {plan.vehicleLimit != null
-                          ? ` (${plan.vehicleLimit} vehicles)`
-                          : " (Unlimited vehicles)"}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
+                    <SelectTrigger
+                      aria-label="Select subscription plan for new branch"
+                      data-testid="create-vendor-plan-select"
+                      className="h-9 text-sm"
+                    >
+                      <SelectValue placeholder="Choose a plan..." />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {plans.map((plan) => (
+                        <SelectItem key={plan.code} value={plan.code}>
+                          {plan.name}
+                          {plan.vehicleLimit != null
+                            ? ` (${plan.vehicleLimit} vehicles)`
+                            : " (Unlimited vehicles)"}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+
+                <div className="space-y-1">
+                  <label
+                    htmlFor="sub-create-plan-expiry"
+                    className="text-xs font-medium text-foreground block"
+                  >
+                    Plan Expiry Date (Optional)
+                  </label>
+                  <input
+                    id="sub-create-plan-expiry"
+                    type="date"
+                    data-testid="create-vendor-plan-expiry-input"
+                    value={endDate}
+                    onChange={(e) => setEndDate(e.target.value)}
+                    className="w-full h-9 rounded-lg border border-border bg-background px-3 py-1.5 text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-primary/50"
+                  />
+                  <p className="text-[11px] text-muted-foreground">
+                    Leave blank for lifetime access. Set a date to auto-expire the plan.
+                  </p>
+                </div>
               </div>
             </fieldset>
 
