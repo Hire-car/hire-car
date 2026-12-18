@@ -14,6 +14,7 @@ import {
   buildBlogBreadcrumbSchema,
   serializeSchemas,
 } from "@/lib/seo/schema";
+import { getPublicPageRobots, PRIVATE_NOINDEX_ROBOTS } from "@/lib/seo/indexing";
 import { format } from "date-fns";
 
 export const revalidate = 3600;
@@ -23,7 +24,7 @@ type Props = { params: Promise<{ slug: string }> };
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const { slug } = await params;
   const article = await getPublishedArticleBySlug(slug);
-  if (!article) return { title: "Article not found" };
+  if (!article) return { title: "Article not found", robots: PRIVATE_NOINDEX_ROBOTS };
 
   const baseUrl = getAppUrl();
   const title = (article.meta_title ?? `${article.title} | Hire Car Blog`).slice(0, 60);
@@ -34,6 +35,7 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
   return {
     title,
     description,
+    robots: getPublicPageRobots({ isPublished: true, isEligible: true }),
     alternates: { canonical: url },
     openGraph: {
       title,

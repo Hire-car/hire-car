@@ -1,15 +1,22 @@
 "use client";
 
 import { useState, useMemo } from "react";
+import Link from "next/link";
 import { DataTable, type DataTableColumn } from "@/components/data-table";
 import { Badge } from "@/components/ui/badge";
 import { Search } from "lucide-react";
+import type { BillingSourceKind, CanonicalVendorStatus } from "@/lib/admin/vendor-identity";
 
-interface BillingRow {
+export interface BillingRow {
   id: string;
+  vendor_id?: string;
   plan_code: string;
   status: string;
   vendor_name: string;
+  vendor_status?: CanonicalVendorStatus;
+  billing_source?: BillingSourceKind;
+  billing_source_label?: string;
+  stripe_subscription_id?: string | null;
   period_start: string;
   period_end: string;
   created_at: string;
@@ -21,13 +28,48 @@ interface AdminBillingTableProps {
 
 const statusBadgeVariant = (status: string) => {
   switch (status) {
-    case "active": return "success" as const;
-    case "past_due": return "warning" as const;
-    case "canceled": return "destructive" as const;
-    case "trialing": return "info" as const;
-    default: return "outline" as const;
+    case "active":
+      return "success" as const;
+    case "past_due":
+      return "warning" as const;
+    case "canceled":
+      return "destructive" as const;
+    case "trialing":
+      return "info" as const;
+    default:
+      return "outline" as const;
   }
 };
+
+const vendorStatusChipStyle = (status: CanonicalVendorStatus) => {
+  switch (status) {
+    case "pending":
+      return "bg-amber-50 text-amber-700 border-amber-200";
+    case "suspended":
+    case "rejected":
+      return "bg-red-50 text-red-700 border-red-200";
+    default:
+      return "bg-slate-100 text-slate-600 border-slate-200";
+  }
+};
+
+const billingSourceBadgeStyle = (kind: BillingSourceKind) => {
+  switch (kind) {
+    case "stripe_verified":
+      return "bg-emerald-50 text-emerald-700 border-emerald-200";
+    case "manual_offline":
+      return "bg-slate-100 text-slate-700 border-slate-200";
+    case "unlinked_local":
+      return "bg-amber-50 text-amber-800 border-amber-300";
+  }
+};
+
+function formatPeriodDate(value: string | null | undefined): string {
+  if (!value) return "—";
+  const parsed = new Date(value);
+  if (Number.isNaN(parsed.getTime())) return "—";
+  return parsed.toLocaleDateString("en-AU");
+}
 
 export function AdminBillingTable({ data }: AdminBillingTableProps) {
   const [search, setSearch] = useState("");
@@ -39,7 +81,9 @@ export function AdminBillingTable({ data }: AdminBillingTableProps) {
       (s) =>
         s.vendor_name.toLowerCase().includes(q) ||
         s.plan_code.toLowerCase().includes(q) ||
-        s.status.toLowerCase().includes(q)
+        s.status.toLowerCase().includes(q) ||
+        (s.vendor_status ?? "").toLowerCase().includes(q) ||
+        (s.billing_source_label ?? "").toLowerCase().includes(q),
     );
   }, [data, search]);
 
@@ -48,25 +92,70 @@ export function AdminBillingTable({ data }: AdminBillingTableProps) {
       key: "vendor_name",
       label: "Vendor",
       sortable: true,
-      render: (val) => <span className="font-medium text-foreground">{val as string}</span>,
+      render: (val, row) => {
+        const vendorName = val as string;
+        const vendorStatus = row.vendor_status as CanonicalVendorStatus | undefined;
+        const showNonApprovedChip =
+          vendorStatus && vendorStatus !== "approved" && vendorStatus !== "unknown";
+
+        return (
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="font-medium text-foreground">{vendorName}</span>
+            {showNonApprovedChip && (
+              <Link
+                href={`/admin/vendors?status=${vendorStatus}`}
+                data-testid="billing-vendor-status-chip"
+                title={`Vendor organization is currently ${vendorStatus} in Vendor Moderation`}
+                className={`inline-flex items-center rounded-full border px-2 py-0.5 text-[11px] font-semibold capitalize transition-opacity hover:opacity-80 ${vendorStatusChipStyle(vendorStatus)}`}
+              >
+                {vendorStatus}
+              </Link>
+            )}
+          </div>
+        );
+      },
     },
     {
       key: "plan_code",
       label: "Plan",
       sortable: true,
       render: (val) => (
-        <Badge variant="outline" className="capitalize">{val as string}</Badge>
+        <Badge variant="outline" className="capitalize">
+          {val as string}
+        </Badge>
       ),
     },
     {
       key: "status",
       label: "Status",
       sortable: true,
-      render: (val) => (
-        <Badge variant={statusBadgeVariant(val as string)}>
-          {val as string}
-        </Badge>
-      ),
+      render: (val, row) => {
+        const status = val as string;
+        const billingSource = row.billing_source as BillingSourceKind | undefined;
+        const billingSourceLabel = row.billing_source_label as string | undefined;
+
+        return (
+          <div className="flex flex-wrap items-center gap-1.5">
+            <Badge variant={statusBadgeVariant(status)}>{status}</Badge>
+            {billingSource && billingSourceLabel && (
+              <span
+                data-testid="billing-source-chip"
+                data-billing-source={billingSource}
+                title={
+                  billingSource === "stripe_verified"
+                    ? "Verified Stripe subscription"
+                    : billingSource === "manual_offline"
+                      ? "Manually assigned by admin without Stripe checkout"
+                      : "Active local database record with no linked Stripe subscription ID"
+                }
+                className={`inline-flex items-center rounded-full border px-2 py-0.5 text-[11px] font-medium whitespace-nowrap ${billingSourceBadgeStyle(billingSource)}`}
+              >
+                {billingSourceLabel}
+              </span>
+            )}
+          </div>
+        );
+      },
     },
     {
       key: "period_start",
@@ -74,7 +163,7 @@ export function AdminBillingTable({ data }: AdminBillingTableProps) {
       sortable: true,
       render: (val) => (
         <span className="text-sm text-muted-foreground">
-          {(val as string) ? new Date(val as string).toLocaleDateString("en-AU") : "—"}
+          {formatPeriodDate(val as string)}
         </span>
       ),
     },
@@ -84,7 +173,7 @@ export function AdminBillingTable({ data }: AdminBillingTableProps) {
       sortable: true,
       render: (val) => (
         <span className="text-sm text-muted-foreground">
-          {(val as string) ? new Date(val as string).toLocaleDateString("en-AU") : "—"}
+          {formatPeriodDate(val as string)}
         </span>
       ),
     },
@@ -94,7 +183,7 @@ export function AdminBillingTable({ data }: AdminBillingTableProps) {
       sortable: true,
       render: (val) => (
         <span className="text-sm text-muted-foreground">
-          {new Date(val as string).toLocaleDateString("en-AU")}
+          {formatPeriodDate(val as string)}
         </span>
       ),
     },

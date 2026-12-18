@@ -1,8 +1,10 @@
 /* eslint-disable @typescript-eslint/no-unused-vars */
+import type { Metadata } from "next";
 import type { ReactNode } from "react";
 import { DashboardShell } from "@/components/dashboard-shell";
 import { requireUser } from "@/lib/security/auth";
 import { cookies } from "next/headers";
+import { PRIVATE_NOINDEX_ROBOTS } from "@/lib/seo/indexing";
 
 import {
   getVendorContext,
@@ -10,6 +12,10 @@ import {
   invalidateVendorContext,
 } from "@/lib/data/vendor";
 import { createAdminClient } from "@/lib/supabase/admin";
+
+export const metadata: Metadata = {
+  robots: PRIVATE_NOINDEX_ROBOTS,
+};
 
 export const dynamic = "force-dynamic";
 

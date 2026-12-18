@@ -3,6 +3,7 @@ import { requireAdminRole, userIsOwnerOrSuperAdmin } from "@/lib/security/auth";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { safeUnstableCache } from "@/lib/cache/safe-cache";
 import { Badge } from "@/components/ui/badge";
+import { resolveCanonicalVendorIdentity } from "@/lib/admin/vendor-identity";
 import { AdminVendorsTable } from "./vendors-table";
 import { moderateVendor } from "../actions";
 
@@ -87,16 +88,18 @@ export default async function AdminVendorsPage({ searchParams }: AdminVendorsPag
     const members = (vendor.organization_members as unknown as { user_id: string; profiles: { full_name: string } }[]) ?? [];
     const owner = members[0]?.profiles?.full_name ?? "Unknown";
 
+    const identity = resolveCanonicalVendorIdentity(vendor);
+
     return {
       id: vendor.id,
-      name: vendor.name,
+      name: identity.vendorName,
       slug: vendor.slug,
       abn: vendor.abn,
       billing_email: vendor.billing_email ?? "",
       phone: vendor.phone ?? "",
       owner,
       branchCount,
-      status: vendor.status as string,
+      status: identity.vendorStatus === "unknown" ? (vendor.status as string) : identity.vendorStatus,
       created_at: vendor.created_at,
       suspended_at: vendor.suspended_at as string | null,
     };
@@ -150,29 +153,41 @@ export default async function AdminVendorsPage({ searchParams }: AdminVendorsPag
       />
       
       {/* Basic Pagination Controls */}
-      <div className="flex justify-between items-center py-4 text-sm text-muted-foreground">
-        <div>
-          Showing page {page}
-        </div>
-        <div className="flex gap-2">
-          {page > 1 && (
-            <Link
-              href={`/admin/vendors?status=${statusFilter}&page=${page - 1}`}
-              className="px-4 py-2 border rounded hover:bg-accent transition-colors"
-            >
-              Previous
-            </Link>
-          )}
-          {tableData.length === pageSize && (
-            <Link
-              href={`/admin/vendors?status=${statusFilter}&page=${page + 1}`}
-              className="px-4 py-2 border rounded hover:bg-accent transition-colors"
-            >
-              Next
-            </Link>
-          )}
-        </div>
-      </div>
+      {(() => {
+        const activeTabTotal =
+          counts[statusFilter as keyof typeof counts] ?? tableData.length;
+        const totalPages = Math.max(1, Math.ceil(activeTabTotal / pageSize));
+        const rangeStart = tableData.length > 0 ? (page - 1) * pageSize + 1 : 0;
+        const rangeEnd = (page - 1) * pageSize + tableData.length;
+
+        return (
+          <div className="flex justify-between items-center py-4 text-sm text-muted-foreground">
+            <div>
+              {activeTabTotal > 0
+                ? `Showing ${rangeStart}–${rangeEnd} of ${activeTabTotal} ${statusFilter} vendors (Page ${page} of ${totalPages})`
+                : `Showing page ${page}`}
+            </div>
+            <div className="flex gap-2">
+              {page > 1 && (
+                <Link
+                  href={`/admin/vendors?status=${statusFilter}&page=${page - 1}`}
+                  className="px-4 py-2 border rounded hover:bg-accent transition-colors"
+                >
+                  Previous
+                </Link>
+              )}
+              {page < totalPages && (
+                <Link
+                  href={`/admin/vendors?status=${statusFilter}&page=${page + 1}`}
+                  className="px-4 py-2 border rounded hover:bg-accent transition-colors"
+                >
+                  Next
+                </Link>
+              )}
+            </div>
+          </div>
+        );
+      })()}
     </div>
   );
 }

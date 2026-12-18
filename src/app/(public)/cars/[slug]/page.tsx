@@ -77,12 +77,13 @@ export async function generateMetadata({
   return {
     title,
     description,
+    robots: { index: true, follow: true },
     openGraph: {
       title,
       description,
       ...(ogImage ? { images: [{ url: ogImage }] } : {}),
     },
-    alternates: { canonical: `/cars/${slug}` },
+    alternates: { canonical: `/cars/${decodedSlug}` },
   };
 }
 

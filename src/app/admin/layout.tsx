@@ -1,6 +1,12 @@
+import type { Metadata } from "next";
 import type { ReactNode } from "react";
 import { requireAdmin, getUserAdminRole } from "@/lib/security/auth";
 import { DashboardShell } from "@/components/dashboard-shell";
+import { PRIVATE_NOINDEX_ROBOTS } from "@/lib/seo/indexing";
+
+export const metadata: Metadata = {
+  robots: PRIVATE_NOINDEX_ROBOTS,
+};
 
 export const dynamic = "force-dynamic";
 

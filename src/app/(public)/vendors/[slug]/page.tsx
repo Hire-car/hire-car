@@ -5,14 +5,12 @@ import Link from "next/link";
 import type { Metadata } from "next";
 import {
   Car,
-  Star,
   Phone,
   Mail,
   Building2,
   ChevronRight,
   ChevronDown,
   MessageSquare,
-  User,
   BookOpen,
   HelpCircle,
 } from "lucide-react";
@@ -22,9 +20,19 @@ import { VehicleCard } from "@/components/vehicle-card";
 import { Card, CardContent } from "@/components/ui/card";
 import { EmptyState } from "@/components/empty-state";
 import { VendorProfileHeader } from "@/components/vendor-profile-header";
+import { VendorDigitalCard } from "@/components/vendor/vendor-digital-card";
+import { ReviewCarousel } from "@/components/reviews/review-carousel";
+import { getPublishedReviews, type PublicReviewItem } from "@/lib/data/reviews";
 import { createAdminClient } from "@/lib/supabase/admin";
 import type { Vehicle } from "@/lib/types";
-import { buildOrganizationSchema, buildAutoRentalSchema, buildFaqSchema, serializeSchemas } from "@/lib/seo";
+import {
+  buildOrganizationSchema,
+  buildAutoRentalSchema,
+  buildFaqSchema,
+  serializeSchemas,
+  getPublicPageRobots,
+  buildCanonicalUrl,
+} from "@/lib/seo";
 import { safeUnstableCache } from "@/lib/cache/safe-cache";
 import { resolveVehicleImage } from "@/lib/image-utils";
 import type { VehicleImageRecord } from "@/lib/image-utils";
@@ -45,6 +53,7 @@ type VendorData = {
   city: string;
   state: string;
   verified: boolean;
+  logoUrl: string | null;
   description: string | null;
   about_business: string | null;
   vendor_faqs: { question: string; answer: string }[];
@@ -56,7 +65,7 @@ type VendorData = {
   vehicleCount: number;
   averageRating: number | null;
   reviewCount: number;
-  reviews: { id: string; customer_name: string; rating: number; body: string; created_at: string }[];
+  reviews: PublicReviewItem[];
 };
 
 // ── Metadata ───────────────────────────────────────────────────────────────
@@ -64,16 +73,33 @@ export const revalidate = 3600;
 
 const getCachedApprovedOrg = cache(async function getCachedApprovedOrg(slug: string) {
   const supabase = createAdminClient();
-  const { data: org } = await supabase
+  const orgRes = await supabase
     .from("organizations")
     .select(`
-      id, name, slug, status, billing_email, website, phone, created_at,
+      id, name, slug, status, billing_email, website, phone, logo_url, bio, created_at,
       about_business, vendor_faqs,
       branches(id, name, city, state, status)
     `)
     .eq("slug", slug)
     .eq("status", "approved")
     .single();
+  let org = orgRes.data;
+  const error = orgRes.error;
+
+  if (error && (error.code === "42703" || error.code === "PGRST204")) {
+    const legacy = await supabase
+      .from("organizations")
+      .select(`
+        id, name, slug, status, billing_email, website, phone, created_at,
+        about_business, vendor_faqs,
+        branches(id, name, city, state, status)
+      `)
+      .eq("slug", slug)
+      .eq("status", "approved")
+      .single();
+    org = legacy.data as typeof org;
+  }
+
   return org ?? null;
 });
 
@@ -92,13 +118,17 @@ export async function generateMetadata({
     ? ` in ${firstApprovedBranch.city}, ${firstApprovedBranch.state}`
     : "";
 
+  const canonicalUrl = buildCanonicalUrl(`/vendors/${data.slug || slug}`);
+
   return {
     title: `${data.name} - Car Rental${location}`,
     description: `Verified car rental operator${location}. Browse their fleet on Hire Car Marketplace.`,
-    alternates: { canonical: `/vendors/${slug}` },
+    robots: getPublicPageRobots({ isPublished: true, isEligible: true }),
+    alternates: { canonical: canonicalUrl },
     openGraph: {
       title: `${data.name} - Car Rental${location}`,
       description: `Verified car rental operator${location}. Browse their fleet on Hire Car Marketplace.`,
+      url: canonicalUrl,
     },
   };
 }
@@ -110,28 +140,20 @@ async function getVendorAndFleet(slug: string): Promise<{ vendor: VendorData; fl
 
   const supabase = createAdminClient();
 
-  // Fetch vehicle count, reviews, and storefront fleet in parallel
-  const [{ count: vehicleCount }, { data: reviewData }, fleet] = await Promise.all([
+  // Fetch vehicle count, published reviews, and storefront fleet in parallel
+  const [{ count: vehicleCount }, publishedReviewsSummary, fleet] = await Promise.all([
     supabase
       .from("vehicles")
       .select("id, branches!inner(status)", { count: "exact", head: true })
       .eq("organization_id", org.id)
       .eq("status", "approved")
       .eq("branches.status", "approved"),
-    supabase
-      .from("reviews")
-      .select("id, customer_name, rating, body, created_at")
-      .eq("organization_id", org.id)
-      .eq("status", "approved")
-      .order("created_at", { ascending: false }),
+    getPublishedReviews({ organizationId: org.id, limit: 24 }),
     getVendorVehicles(org.id),
   ]);
 
-  const reviewCount = reviewData?.length ?? 0;
-  const averageRating =
-    reviewCount > 0
-      ? reviewData!.reduce((sum, r) => sum + r.rating, 0) / reviewCount
-      : null;
+  const reviewCount = publishedReviewsSummary.count;
+  const averageRating = publishedReviewsSummary.averageRating;
 
   // Get approved branches
   const branches = (org.branches as Branch[]).filter((b) => b.status === "approved");
@@ -141,6 +163,8 @@ async function getVendorAndFleet(slug: string): Promise<{ vendor: VendorData; fl
   const city = firstBranch?.city ?? "";
   const state = firstBranch?.state ?? "";
 
+  const orgExtra = org as unknown as Record<string, unknown>;
+
   return {
     vendor: {
       id: org.id,
@@ -149,18 +173,19 @@ async function getVendorAndFleet(slug: string): Promise<{ vendor: VendorData; fl
       city,
       state,
       verified: true,
-      description: null,
-      about_business: ((org as unknown) as Record<string, unknown>).about_business as string | null ?? null,
-      vendor_faqs: Array.isArray(((org as unknown) as Record<string, unknown>).vendor_faqs) ? ((org as unknown) as Record<string, unknown>).vendor_faqs as { question: string; answer: string }[] : [],
+      logoUrl: (orgExtra.logo_url as string | null) ?? null,
+      description: (orgExtra.bio as string | null) ?? null,
+      about_business: (orgExtra.about_business as string | null) ?? null,
+      vendor_faqs: Array.isArray(orgExtra.vendor_faqs) ? (orgExtra.vendor_faqs as { question: string; answer: string }[]) : [],
       phone: org.phone ?? null,
       email: org.billing_email ?? null,
       website: org.website ?? null,
       created_at: org.created_at,
       branches,
       vehicleCount: vehicleCount ?? 0,
-      averageRating: reviewCount > 0 ? Math.round(averageRating! * 10) / 10 : null,
+      averageRating,
       reviewCount,
-      reviews: reviewData ?? [],
+      reviews: publishedReviewsSummary.reviews,
     },
     fleet,
   };
@@ -260,57 +285,6 @@ const getVendorVehicles = safeUnstableCache(
   { revalidate: 3600, tags: ["vehicles", "public", "vendors"] },
 );
 
-// ── Star rating display ──────────────────────────────────────────────────────
-function StarDisplay({ rating }: { rating: number }) {
-  return (
-    <div className="flex items-center gap-0.5" aria-label={`${rating} out of 5 stars`}>
-      {[1, 2, 3, 4, 5].map((star) => (
-        <Star
-          key={star}
-          className={`h-4 w-4 ${
-            star <= Math.round(rating)
-              ? "fill-amber-400 text-amber-400"
-              : "fill-muted text-muted"
-          }`}
-        />
-      ))}
-    </div>
-  );
-}
-
-// ── Review Card ───────────────────────────────────────────────────────────────
-function ReviewCard({
-  review,
-}: {
-  review: { id: string; customer_name: string; rating: number; body: string; created_at: string };
-}) {
-  return (
-    <Card variant="default" className="p-0">
-      <CardContent className="p-5 space-y-3">
-        <div className="flex items-center justify-between">
-          <div className="flex items-center gap-2">
-            <div className="flex h-8 w-8 items-center justify-center rounded-full bg-muted">
-              <User className="h-4 w-4 text-muted-foreground" />
-            </div>
-            <div>
-              <p className="text-sm font-semibold text-foreground">{review.customer_name}</p>
-              <p className="text-xs text-muted-foreground">
-                {new Date(review.created_at).toLocaleDateString("en-AU", {
-                  day: "numeric",
-                  month: "short",
-                  year: "numeric",
-                })}
-              </p>
-            </div>
-          </div>
-          <StarDisplay rating={review.rating} />
-        </div>
-        <p className="text-sm text-muted-foreground leading-relaxed">{review.body}</p>
-      </CardContent>
-    </Card>
-  );
-}
-
 // ── Page ──────────────────────────────────────────────────────────────────
 export default async function VendorPage({
   params,
@@ -327,6 +301,7 @@ export default async function VendorPage({
   const memberSince = new Date(vendor.created_at).getFullYear();
 
   const vendorFaqs = vendor.vendor_faqs ?? [];
+  const canonicalProfileUrl = buildCanonicalUrl(`/vendors/${vendor.slug}`);
 
   const autoRentalSchema = buildAutoRentalSchema({
     name: vendor.name,
@@ -335,11 +310,16 @@ export default async function VendorPage({
     state: vendor.state,
     phone: vendor.phone,
     email: vendor.email,
+    rating:
+      vendor.reviewCount > 0 && vendor.averageRating !== null
+        ? { value: vendor.averageRating, count: vendor.reviewCount }
+        : null,
   });
 
   const organizationSchema = buildOrganizationSchema({
     name: vendor.name,
     url: `/vendors/${vendor.slug}`,
+    logo: vendor.logoUrl || undefined,
     description: vendor.about_business || vendor.description || undefined,
   });
 
@@ -365,8 +345,8 @@ export default async function VendorPage({
               Home
             </Link>
             <ChevronRight className="h-3.5 w-3.5" />
-            <Link href="/search" className="hover:text-foreground transition-colors">
-              Search
+            <Link href="/vendors" className="hover:text-foreground transition-colors">
+              Vendors
             </Link>
             <ChevronRight className="h-3.5 w-3.5" />
             <span className="text-foreground">{vendor.name}</span>
@@ -382,6 +362,7 @@ export default async function VendorPage({
             reviewCount={vendor.reviewCount}
             description={vendor.description}
             memberSince={memberSince}
+            logoUrl={vendor.logoUrl}
           />
 
           {/* Contact info (visible on larger screens) */}
@@ -421,142 +402,164 @@ export default async function VendorPage({
         </div>
       </div>
 
-      {/* ── Main Content ── */}
-      <main className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8 py-10 md:py-14 space-y-12">
-        {/* Vehicle Grid */}
-        <section>
-          <div className="flex items-center justify-between mb-6">
-            <h2 className="text-xl md:text-2xl font-bold text-foreground">
-              Available Fleet
-              <span className="ml-2 text-base font-normal text-muted-foreground">
-                ({vendor.vehicleCount} vehicle{vendor.vehicleCount !== 1 ? "s" : ""})
-              </span>
-            </h2>
-            {vendor.vehicleCount > 12 && (
-              <Link
-                href={`/search?vendor=${vendor.slug}`}
-                className="text-sm font-bold text-primary hover:text-primary/80 flex items-center gap-1 transition-colors"
-              >
-                View all
-                <ChevronRight className="h-4 w-4" />
-              </Link>
-            )}
-          </div>
+      {/* ── Main Content + Right Sticky Digital Visitor Card (Desktop) ── */}
+      <main className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8 py-10 md:py-14">
+        <div className="grid grid-cols-1 gap-10 lg:grid-cols-12 lg:gap-8 items-start">
+          {/* Left / Primary Column */}
+          <div className="min-w-0 space-y-12 lg:col-span-8">
+            {/* Vehicle Grid */}
+            <section>
+              <div className="flex items-center justify-between mb-6">
+                <h2 className="text-xl md:text-2xl font-bold text-foreground">
+                  Available Fleet
+                  <span className="ml-2 text-base font-normal text-muted-foreground">
+                    ({vendor.vehicleCount} vehicle{vendor.vehicleCount !== 1 ? "s" : ""})
+                  </span>
+                </h2>
+                {vendor.vehicleCount > 12 && (
+                  <Link
+                    href={`/search?vendor=${vendor.slug}`}
+                    className="text-sm font-bold text-primary hover:text-primary/80 flex items-center gap-1 transition-colors"
+                  >
+                    View all
+                    <ChevronRight className="h-4 w-4" />
+                  </Link>
+                )}
+              </div>
 
-          {fleet.length === 0 ? (
-            <EmptyState
-              icon={<Car className="h-8 w-8 text-muted-foreground" />}
-              title="No vehicles available"
-              description="This vendor doesn't have any vehicles listed at the moment. Check back later or browse other vendors."
-              actionLabel="Browse all vehicles"
-              actionHref="/search"
-            />
-          ) : (
-            <div className="grid gap-6 grid-cols-1 md:grid-cols-2 xl:grid-cols-3">
-              {fleet.map((vehicle, i) => (
-                <VehicleCard key={vehicle.id} vehicle={vehicle} priority={i < 3} />
-              ))}
-            </div>
-          )}
-        </section>
+              {fleet.length === 0 ? (
+                <EmptyState
+                  icon={<Car className="h-8 w-8 text-muted-foreground" />}
+                  title="No vehicles available"
+                  description="This vendor doesn't have any vehicles listed at the moment. Check back later or browse other vendors."
+                  actionLabel="Browse all vehicles"
+                  actionHref="/search"
+                />
+              ) : (
+                <div className="grid gap-6 grid-cols-1 sm:grid-cols-2">
+                  {fleet.map((vehicle, i) => (
+                    <VehicleCard key={vehicle.id} vehicle={vehicle} priority={i < 3} />
+                  ))}
+                </div>
+              )}
+            </section>
 
-        {/* About the Business */}
-        {vendor.about_business && (
-          <section>
-            <div className="flex items-center gap-3 mb-5">
-              <BookOpen className="h-5 w-5 text-primary" />
-              <h2 className="text-xl md:text-2xl font-bold text-foreground">About the Business</h2>
-            </div>
-            <div className="rounded-2xl border border-border bg-card p-6">
-              <p className="text-sm text-muted-foreground leading-relaxed whitespace-pre-line">
-                {vendor.about_business}
-              </p>
-            </div>
-          </section>
-        )}
-
-        {/* Vendor FAQs */}
-        {vendorFaqs.length > 0 && (
-          <section>
-            <div className="flex items-center gap-3 mb-5">
-              <HelpCircle className="h-5 w-5 text-primary" />
-              <h2 className="text-xl md:text-2xl font-bold text-foreground">Frequently Asked Questions</h2>
-            </div>
-            <div className="rounded-2xl border border-border bg-card divide-y divide-border overflow-hidden">
-              {vendorFaqs.map((faq, i) => (
-                <details key={i} className="group px-6">
-                  <summary className="flex cursor-pointer list-none items-center justify-between py-5 gap-4">
-                    <span className="text-sm font-semibold text-foreground leading-snug">
-                      {faq.question}
-                    </span>
-                    <ChevronDown className="h-5 w-5 shrink-0 text-muted-foreground transition-transform duration-200 group-open:rotate-180" />
-                  </summary>
-                  <p className="pb-5 text-sm text-muted-foreground leading-relaxed">
-                    {faq.answer}
+            {/* About the Business */}
+            {vendor.about_business && (
+              <section>
+                <div className="flex items-center gap-3 mb-5">
+                  <BookOpen className="h-5 w-5 text-primary" />
+                  <h2 className="text-xl md:text-2xl font-bold text-foreground">About the Business</h2>
+                </div>
+                <div className="rounded-2xl border border-border bg-card p-6">
+                  <p className="text-sm text-muted-foreground leading-relaxed whitespace-pre-line">
+                    {vendor.about_business}
                   </p>
-                </details>
-              ))}
-            </div>
-          </section>
-        )}
+                </div>
+              </section>
+            )}
 
-        {/* Reviews Section */}
-        <section>
-          <div className="flex items-center gap-3 mb-6">
-            <h2 className="text-xl md:text-2xl font-bold text-foreground">
-              Customer Reviews
-            </h2>
-            {vendor.reviewCount > 0 && (
-              <span className="text-sm text-muted-foreground">
-                ({vendor.reviewCount})
-              </span>
+            {/* Vendor FAQs */}
+            {vendorFaqs.length > 0 && (
+              <section>
+                <div className="flex items-center gap-3 mb-5">
+                  <HelpCircle className="h-5 w-5 text-primary" />
+                  <h2 className="text-xl md:text-2xl font-bold text-foreground">Frequently Asked Questions</h2>
+                </div>
+                <div className="rounded-2xl border border-border bg-card divide-y divide-border overflow-hidden">
+                  {vendorFaqs.map((faq, i) => (
+                    <details key={i} className="group px-6">
+                      <summary className="flex cursor-pointer list-none items-center justify-between py-5 gap-4">
+                        <span className="text-sm font-semibold text-foreground leading-snug">
+                          {faq.question}
+                        </span>
+                        <ChevronDown className="h-5 w-5 shrink-0 text-muted-foreground transition-transform duration-200 group-open:rotate-180" />
+                      </summary>
+                      <p className="pb-5 text-sm text-muted-foreground leading-relaxed">
+                        {faq.answer}
+                      </p>
+                    </details>
+                  ))}
+                </div>
+              </section>
+            )}
+
+            {/* Reviews Section — Premium Framer Motion Carousel */}
+            <section>
+              {vendor.reviews.length === 0 ? (
+                <>
+                  <div className="flex items-center gap-3 mb-6">
+                    <h2 className="text-xl md:text-2xl font-bold text-foreground">
+                      Customer Reviews
+                    </h2>
+                  </div>
+                  <EmptyState
+                    icon={<MessageSquare className="h-8 w-8 text-muted-foreground" />}
+                    title="No reviews yet"
+                    description="This vendor hasn't received any reviews yet. Be the first to share your experience after renting."
+                    actionLabel="Browse vehicles"
+                    actionHref={`/search?vendor=${vendor.slug}`}
+                  />
+                </>
+              ) : (
+                <ReviewCarousel
+                  reviews={vendor.reviews}
+                  heading="Customer Reviews"
+                  subheading={`Published reviews from customers who booked with ${vendor.name}`}
+                  averageRating={vendor.averageRating}
+                  totalCount={vendor.reviewCount}
+                  maxDesktopColumns={2}
+                />
+              )}
+            </section>
+
+            {/* Branches / Locations */}
+            {vendor.branches.length > 0 && (
+              <section>
+                <h2 className="text-xl md:text-2xl font-bold text-foreground mb-6">
+                  Locations
+                </h2>
+                <div className="grid gap-4 sm:grid-cols-2">
+                  {vendor.branches.map((branch) => (
+                    <Card key={branch.id} variant="default" className="p-0">
+                      <CardContent className="p-4 flex items-center gap-3">
+                        <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-primary/10">
+                          <Building2 className="h-5 w-5 text-primary" />
+                        </div>
+                        <div className="min-w-0">
+                          <p className="text-sm font-semibold text-foreground truncate">
+                            {branch.name}
+                          </p>
+                          <p className="text-xs text-muted-foreground">
+                            {branch.city}, {branch.state}
+                          </p>
+                        </div>
+                      </CardContent>
+                    </Card>
+                  ))}
+                </div>
+              </section>
             )}
           </div>
 
-          {vendor.reviews.length === 0 ? (
-            <EmptyState
-              icon={<MessageSquare className="h-8 w-8 text-muted-foreground" />}
-              title="No reviews yet"
-              description="This vendor hasn't received any reviews yet. Be the first to share your experience after renting."
-              actionLabel="Browse vehicles"
-              actionHref={`/search?vendor=${vendor.slug}`}
+          {/* Right Column on Desktop (sticky), natural flow on Mobile */}
+          <div className="w-full lg:col-span-4 lg:sticky lg:top-24">
+            <VendorDigitalCard
+              name={vendor.name}
+              slug={vendor.slug}
+              profileUrl={canonicalProfileUrl}
+              logoUrl={vendor.logoUrl}
+              verified={vendor.verified}
+              city={vendor.city}
+              state={vendor.state}
+              phone={vendor.phone}
+              email={vendor.email}
+              website={vendor.website}
+              averageRating={vendor.averageRating}
+              reviewCount={vendor.reviewCount}
             />
-          ) : (
-            <div className="grid gap-4 md:grid-cols-2">
-              {vendor.reviews.map((review) => (
-                <ReviewCard key={review.id} review={review} />
-              ))}
-            </div>
-          )}
-        </section>
-
-        {/* Branches / Locations */}
-        {vendor.branches.length > 0 && (
-          <section>
-            <h2 className="text-xl md:text-2xl font-bold text-foreground mb-6">
-              Locations
-            </h2>
-            <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-              {vendor.branches.map((branch) => (
-                <Card key={branch.id} variant="default" className="p-0">
-                  <CardContent className="p-4 flex items-center gap-3">
-                    <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-primary/10">
-                      <Building2 className="h-5 w-5 text-primary" />
-                    </div>
-                    <div className="min-w-0">
-                      <p className="text-sm font-semibold text-foreground truncate">
-                        {branch.name}
-                      </p>
-                      <p className="text-xs text-muted-foreground">
-                        {branch.city}, {branch.state}
-                      </p>
-                    </div>
-                  </CardContent>
-                </Card>
-              ))}
-            </div>
-          </section>
-        )}
+          </div>
+        </div>
       </main>
 
       <SiteFooter />

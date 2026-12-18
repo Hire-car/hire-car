@@ -1,8 +1,14 @@
+import type { Metadata } from "next";
 import Link from "next/link";
 import { requireUser } from "@/lib/security/auth";
 import { SiteHeader } from "@/components/server-site-header";
 import { SiteFooter } from "@/components/site-footer";
 import { LayoutDashboard, MessageCircle, Settings, LogOut, Heart, Shield } from "lucide-react";
+import { PRIVATE_NOINDEX_ROBOTS } from "@/lib/seo/indexing";
+
+export const metadata: Metadata = {
+  robots: PRIVATE_NOINDEX_ROBOTS,
+};
 
 export default async function CustomerLayout({
   children,

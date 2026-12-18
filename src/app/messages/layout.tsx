@@ -1,10 +1,13 @@
+import type { Metadata } from "next";
 import { requireUser } from "@/lib/security/auth";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { SiteHeader } from "@/components/server-site-header";
 import { ChatSidebar } from "@/components/chat-sidebar";
+import { PRIVATE_NOINDEX_ROBOTS } from "@/lib/seo/indexing";
 
-export const metadata = {
+export const metadata: Metadata = {
   title: "Messages | Hire Car",
+  robots: PRIVATE_NOINDEX_ROBOTS,
 };
 
 export default async function MessagesLayout({

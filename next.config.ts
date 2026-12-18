@@ -79,6 +79,15 @@ const nextConfig: NextConfig = {
         ],
       },
       {
+        source: "/(admin|admin/.*|admin-login|vendor|vendor/.*|auth/.*|account/.*|customer|customer/.*|messages|messages/.*)",
+        headers: [
+          {
+            key: "X-Robots-Tag",
+            value: "noindex, nofollow",
+          },
+        ],
+      },
+      {
         source: "/sw.js",
         headers: [
           {
