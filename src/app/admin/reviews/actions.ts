@@ -253,11 +253,35 @@ export async function createAdminReviewAction(input: z.input<typeof createAdminR
       moderation_note: data.moderationNote || null,
     };
 
-    const { data: inserted, error } = await supabase
+    let { data: inserted, error } = await supabase
       .from("reviews")
       .insert(insertPayload)
       .select("id, customer_name, rating, body, status, organization_id, vehicle_id, is_verified, review_source, reviewed_at")
       .single();
+
+    if (
+      error &&
+      (error.code === "42703" ||
+        error.code === "PGRST204" ||
+        error.message?.toLowerCase().includes("schema cache"))
+    ) {
+      console.warn("[admin/reviews] createAdminReviewAction retrying with core columns:", error.message);
+      const fallbackInsert = await supabase
+        .from("reviews")
+        .insert({
+          organization_id: data.organizationId,
+          vehicle_id: vehicleId,
+          lead_id: verification.leadId,
+          customer_name: data.customerName,
+          rating: data.rating,
+          body: data.body,
+          status: data.status,
+        })
+        .select("id, customer_name, rating, body, status, organization_id, vehicle_id")
+        .single();
+      inserted = fallbackInsert.data as typeof inserted;
+      error = fallbackInsert.error;
+    }
 
     if (error || !inserted) {
       return { success: false, error: error?.message || "Failed to create review." };
