@@ -18,6 +18,19 @@ const NORMALIZED_CANONICAL_LOOKUP = new Map<string, VehicleCategory>(
   VEHICLE_CATEGORIES.map((category) => [normalizeCategoryKey(category), category]),
 );
 
+/**
+ * Generic non-canonical labels that must ALWAYS be excluded from the Vehicle Types
+ * directory and NEVER mapped to Sedan, SUV, or any other specific category.
+ */
+const EXCLUDED_GENERIC_CATEGORIES = new Set<string>([
+  "car",
+  "cars",
+  "generic car",
+  "standard car",
+  "vehicle",
+  "vehicles",
+]);
+
 function normalizeCategoryKey(raw: string): string {
   return raw
     .trim()
@@ -32,7 +45,8 @@ function normalizeCategoryKey(raw: string): string {
  *
  * Mirrors `categoryMatches()` in `src/lib/search/filter-engine.ts` for legacy
  * aliases (notably `"Sports"` -> `"Sports car"`, producing `/sports-car`).
- * Rejects unrecognized values by returning `null` so invalid routes are never emitted.
+ * Explicitly excludes generic `"Car"` / `"Cars"` and rejects any unrecognized
+ * value by returning `null` so invalid or unsupported categories are never emitted.
  */
 export function resolveCanonicalVehicleCategory(rawCategory: string): VehicleCategory | null {
   if (!rawCategory || typeof rawCategory !== "string") {
@@ -40,7 +54,7 @@ export function resolveCanonicalVehicleCategory(rawCategory: string): VehicleCat
   }
 
   const normalized = normalizeCategoryKey(rawCategory);
-  if (!normalized) {
+  if (!normalized || EXCLUDED_GENERIC_CATEGORIES.has(normalized)) {
     return null;
   }
 

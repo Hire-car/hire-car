@@ -412,4 +412,61 @@ describe("Location-Specific Vehicle Types Directory (Phase B & C QA Suite)", () 
     expect(locationPageSrc).toContain("<SeoCrossLinkingMatrix");
     expect(locationPageSrc).toContain("<SiteFooter");
   });
+
+  it("19: Strictly excludes unsupported generic 'Car' / 'Cars' categories without remapping them to Sedan or SUV", async () => {
+    expect(resolveCanonicalVehicleCategory("Car")).toBeNull();
+    expect(resolveCanonicalVehicleCategory("car")).toBeNull();
+    expect(resolveCanonicalVehicleCategory("CAR")).toBeNull();
+    expect(resolveCanonicalVehicleCategory("Cars")).toBeNull();
+    expect(resolveCanonicalVehicleCategory("Generic Car")).toBeNull();
+    expect(resolveCanonicalVehicleCategory("Standard Car")).toBeNull();
+
+    // Inject generic "Car" vehicles into Sydney alongside valid Sedan & Sports listings
+    mockDbState.vehicles.push(
+      makeDbVehicleRow({ id: "syd-generic-car-1", city: "Sydney", state: "NSW", category: "Car", orgId: "org-active" }),
+      makeDbVehicleRow({ id: "syd-generic-car-2", city: "Sydney", state: "NSW", category: "car", orgId: "org-active" }),
+      makeDbVehicleRow({ id: "mel-generic-car-1", city: "Melbourne", state: "VIC", category: "Cars", orgId: "org-active" }),
+    );
+
+    const sydRes = await searchVehicles("", { city: "Sydney" }, { page: 1, perPage: 24, includeFacets: true });
+    // Raw facets contain "Car" / "car", confirming the exclusion happens cleanly in the canonical builder
+    expect(sydRes.facetCounts?.category?.Car).toBe(1);
+    expect(sydRes.facetCounts?.category?.car).toBe(1);
+
+    const sydItems = buildLocationVehicleTypeItems({
+      citySlug: "sydney",
+      displayCity: "Sydney",
+      facetCategoryCounts: sydRes.facetCounts?.category,
+    });
+
+    // Exact valid categories preserved (Sedan stays 2, SUV stays 1 — "Car" is NOT remapped to Sedan or SUV!)
+    expect(sydItems.map((i) => ({ category: i.category, count: i.count, href: i.href }))).toEqual([
+      { category: "Sedan", count: 2, href: "/locations/sydney/sedan" },
+      { category: "Sports car", count: 1, href: "/locations/sydney/sports-car" },
+      { category: "SUV", count: 1, href: "/locations/sydney/suv" },
+    ]);
+    expect(sydItems.some((i) => i.categorySlug === "car" || i.label === "Car hire in Sydney")).toBe(false);
+
+    // Verify SSR HTML and visible DOM contain zero "Car hire in Sydney" link
+    const html = renderToStaticMarkup(
+      <LocationVehicleTypesDirectory displayCity="Sydney" items={sydItems} />,
+    );
+    expect(html).not.toContain('href="/locations/sydney/car"');
+    expect(html).not.toContain(">Car hire in Sydney<");
+    expect(html).toContain('href="/locations/sydney/sports-car"');
+
+    render(<LocationVehicleTypesDirectory displayCity="Sydney" items={sydItems} />);
+    expect(screen.queryByRole("link", { name: /^Car hire in Sydney$/i })).toBeNull();
+    expect(screen.getByRole("link", { name: "Sedan hire in Sydney" })).toBeTruthy();
+    expect(screen.getByRole("link", { name: "Sports car hire in Sydney" })).toBeTruthy();
+    expect(screen.getByRole("link", { name: "SUV hire in Sydney" })).toBeTruthy();
+
+    // City with ONLY generic "Car" vehicles hides the directory completely
+    const onlyGenericItems = buildLocationVehicleTypeItems({
+      citySlug: "hobart",
+      displayCity: "Hobart",
+      facetCategoryCounts: { Car: 5, Cars: 2 },
+    });
+    expect(onlyGenericItems).toEqual([]);
+  });
 });

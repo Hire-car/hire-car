@@ -98,21 +98,13 @@ export default async function LocationPage({
   const displayCity = meta.title;
   const state = meta.state;
 
-  // Category breakdown from full location facet counts (fallback to initial slice)
-  const facetCategoryEntries = Object.entries(facetCounts?.category ?? {})
-    .filter(([, count]) => count > 0)
-    .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
-    .map(([cat]) => cat);
-  const categories = (
-    facetCategoryEntries.length > 0
-      ? facetCategoryEntries
-      : Array.from(new Set(vehicles.map((v) => v.category)))
-  ).slice(0, 4);
+  // Canonical inventory-gated vehicle types from full location facet counts (0 extra DB queries)
   const vehicleTypeItems = buildLocationVehicleTypeItems({
     citySlug: slug,
     displayCity,
     facetCategoryCounts: facetCounts?.category,
   });
+  const categories = vehicleTypeItems.slice(0, 4).map((item) => item.category);
   const priceRange =
     vehicles.length > 0
       ? {
