@@ -445,7 +445,7 @@ describe("Admin Billing vs Vendor Moderation Consistency & Truthful Payment Stat
       expect.arrayContaining([
         { path: "/api/cron/daily-blog", schedule: "0 18 * * *" },
         { path: "/api/cron/warm-cache", schedule: "0 0 * * *" },
-        { path: "/api/cron/reconcile-subscriptions", schedule: "0 */6 * * *" },
+        { path: "/api/cron/reconcile-subscriptions", schedule: "0 2 * * *" },
       ]),
     );
 
