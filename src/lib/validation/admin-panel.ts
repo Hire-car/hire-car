@@ -20,6 +20,37 @@ export const VEHICLE_LIFECYCLE_STATUSES = [
 
 export type VehicleLifecycleStatus = (typeof VEHICLE_LIFECYCLE_STATUSES)[number];
 
+export const GHOST_PLAN_CODES = ["business", "enterprise"] as const;
+
+export function isAssignableAdminPlanCode(
+  code: string | null | undefined,
+  contactSales?: boolean | null,
+): boolean {
+  if (!code) return false;
+  if (contactSales === true) return false;
+  return !(GHOST_PLAN_CODES as readonly string[]).includes(code.trim().toLowerCase());
+}
+
+const optionalExpiryDateSchema = z
+  .union([z.string(), z.null(), z.undefined()])
+  .transform((val) => {
+    if (val === undefined || val === null) return null;
+    const trimmed = val.trim();
+    return trimmed.length === 0 ? null : trimmed;
+  })
+  .refine(
+    (val) => {
+      if (val === null) return true;
+      if (/^\d{4}-\d{2}-\d{2}$/.test(val)) {
+        const parsed = new Date(`${val}T23:59:59.999Z`);
+        return !Number.isNaN(parsed.getTime()) && parsed.toISOString().startsWith(val);
+      }
+      const parsed = new Date(val);
+      return !Number.isNaN(parsed.getTime());
+    },
+    { message: "Please provide a valid expiry date (YYYY-MM-DD)." },
+  );
+
 export const assignBranchPlanSchema = z.object({
   branchId: z.string().uuid("Invalid branch ID"),
   planCode: z
@@ -27,6 +58,7 @@ export const assignBranchPlanSchema = z.object({
     .trim()
     .min(1, "Plan code is required")
     .max(64, "Plan code is too long"),
+  endDate: optionalExpiryDateSchema.optional().default(null),
 });
 
 export const updateBranchStatusSchema = z.object({
@@ -114,6 +146,7 @@ export const createVendorAndBranchSchema = z.object({
     .trim()
     .min(1, "Please select a subscription plan")
     .max(64, "Plan code is too long"),
+  endDate: optionalExpiryDateSchema.optional().default(null),
 });
 
 export type CreateVendorOrgInput = z.input<typeof createVendorOrgSchema>;

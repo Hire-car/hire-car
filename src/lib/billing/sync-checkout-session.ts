@@ -8,6 +8,7 @@ import {
   upsertSubscriptionRecord,
 } from "@/lib/billing/webhook-helpers";
 import { invalidateVendorMetrics } from "@/lib/data/vendor";
+import { syncOrganizationVehiclesPublicVisibility } from "@/lib/billing/sync-vehicle-visibility";
 import { createAdminClient } from "@/lib/supabase/admin";
 import type { PlanCode } from "@/lib/types";
 import type Stripe from "stripe";
@@ -66,6 +67,9 @@ async function applyStripeSubscription(subscription: Stripe.Subscription) {
 
   if (mappedStatus === "active") {
     await approveOrganizationIfEligible(supabase, organizationId);
+    await syncOrganizationVehiclesPublicVisibility(supabase, organizationId, true);
+  } else {
+    await syncOrganizationVehiclesPublicVisibility(supabase, organizationId, false);
   }
 
   invalidateVendorMetrics(organizationId);
@@ -134,6 +138,7 @@ async function applyCheckoutSession(session: Stripe.Checkout.Session) {
 
   if (finalStatus === "active") {
     await approveOrganizationIfEligible(supabase, organizationId);
+    await syncOrganizationVehiclesPublicVisibility(supabase, organizationId, true);
   }
 
   invalidateVendorMetrics(organizationId);

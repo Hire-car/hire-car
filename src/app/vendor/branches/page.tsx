@@ -1,11 +1,14 @@
-/* eslint-disable @typescript-eslint/no-unused-vars, @typescript-eslint/no-explicit-any */
+/* eslint-disable @typescript-eslint/no-explicit-any */
 // import removed
 import { Suspense } from "react";
+import Link from "next/link";
 import { cookies } from "next/headers";
 import { getCurrentVendorContext } from "./actions";
 import { BranchForm } from "./branch-form";
 import { BranchCard } from "./branch-card";
-import { GitBranch, MapPin, Phone, Plus, CheckCircle, Clock, AlertCircle } from "lucide-react";
+import { getEffectiveVendorPlan } from "@/lib/billing/get-effective-plan";
+import { getBranchLimit } from "@/lib/plan-features";
+import { GitBranch, CheckCircle, Clock, AlertCircle, AlertTriangle } from "lucide-react";
 import { redirect } from "next/navigation";
 
 async function BranchesContent() {
@@ -20,9 +23,47 @@ async function BranchesContent() {
   const organization = context.organizations.find((o) => o.id === selectedOrgId) || context.organizations[0];
 
   const isApproved = organization.status === "approved";
+  const effectivePlan = await getEffectiveVendorPlan({ organizationId: organization.id });
+  const hasActiveSubscription = effectivePlan.plan !== null && !effectivePlan.requiresPayment;
+  const planCode = hasActiveSubscription ? effectivePlan.planCode : null;
+  const branchLimit = getBranchLimit(planCode);
+  const activeBranchCount = organization.branches.length;
+  const isAtBranchLimit =
+    !hasActiveSubscription || (branchLimit !== null && activeBranchCount >= branchLimit);
+
+  const addBranchDisabledReason = !hasActiveSubscription
+    ? "Your subscription has expired. Renew your plan to add branches."
+    : isAtBranchLimit
+      ? `Your ${effectivePlan.planName ?? planCode ?? "current"} plan allows up to ${branchLimit} active branch(es). Delete an unused branch or upgrade your plan to add more.`
+      : null;
 
   return (
     <>
+      {!hasActiveSubscription && (
+        <div
+          role="alert"
+          data-testid="vendor-branches-subscription-expired"
+          className="rounded-2xl border border-red-200 bg-red-50 p-5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4"
+        >
+          <div className="flex items-start gap-3">
+            <AlertTriangle className="h-5 w-5 text-red-600 shrink-0 mt-0.5" />
+            <div>
+              <p className="text-sm font-bold text-red-900">
+                Your subscription has expired. Your listings are currently hidden. Renew to reactivate.
+              </p>
+              <p className="mt-0.5 text-xs text-red-700">
+                An active paid subscription is required to add new branches.
+              </p>
+            </div>
+          </div>
+          <Link
+            href="/vendor/billing"
+            className="inline-flex shrink-0 items-center justify-center rounded-xl bg-red-600 px-4 py-2 text-xs font-bold text-white hover:bg-red-700 transition-colors"
+          >
+            Renew Plan
+          </Link>
+        </div>
+      )}
 
       {context.setupError && (
         <div className="rounded-xl border border-red-200 bg-red-50 p-5 flex items-start gap-3">
@@ -57,10 +98,18 @@ async function BranchesContent() {
 
         {/* Branches List */}
         <div className="p-6">
-          <h3 className="text-sm font-semibold text-slate-900 mb-4 flex items-center gap-2">
-            <GitBranch className="h-4 w-4 text-slate-400" />
-            Active Branches ({organization.branches.length})
-          </h3>
+          <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
+            <h3 className="text-sm font-semibold text-slate-900 flex items-center gap-2">
+              <GitBranch className="h-4 w-4 text-slate-400" />
+              Active Branches ({activeBranchCount}
+              {hasActiveSubscription ? ` / ${branchLimit ?? "∞"}` : ""})
+            </h3>
+            {hasActiveSubscription && branchLimit !== null && activeBranchCount >= branchLimit && (
+              <span className="text-xs font-medium text-amber-700 bg-amber-50 border border-amber-200 rounded-full px-2.5 py-0.5">
+                Branch limit reached · <Link href="/vendor/billing" className="underline font-semibold">Upgrade</Link>
+              </span>
+            )}
+          </div>
           
           {organization.branches.length === 0 ? (
             <div className="text-center py-8 rounded-xl border border-dashed border-slate-300 bg-slate-50">
@@ -81,7 +130,11 @@ async function BranchesContent() {
       </div>
 
       <div className="rounded-2xl border border-slate-200 bg-slate-50/50 p-5 sm:p-6 shadow-sm">
-        <BranchForm organizationId={organization.id} showHeader />
+        <BranchForm
+          organizationId={organization.id}
+          showHeader
+          disabledReason={addBranchDisabledReason}
+        />
       </div>
     </>
   );

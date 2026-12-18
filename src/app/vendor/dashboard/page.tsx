@@ -1,4 +1,4 @@
-/* eslint-disable @typescript-eslint/no-unused-vars, @typescript-eslint/no-explicit-any */
+/* eslint-disable @typescript-eslint/no-explicit-any */
 import { Suspense } from "react";
 import Link from "next/link";
 import { redirect } from "next/navigation";
@@ -11,10 +11,12 @@ import {
   fetchVendorContextFromDb,
   invalidateVendorContext,
 } from "@/lib/data/vendor";
-import { 
-  Car, BarChart3, MessageSquare, TrendingUp, 
+import { getEffectiveVendorPlan } from "@/lib/billing/get-effective-plan";
+import { getBranchLimit } from "@/lib/plan-features";
+import {
+  Car, BarChart3, MessageSquare, TrendingUp,
   GitBranch, CreditCard, ArrowRight, Bell,
-  CheckCircle, Clock, XCircle, Zap
+  CheckCircle, Clock, XCircle, Zap, AlertTriangle
 } from "lucide-react";
 
 export const metadata = {
@@ -30,15 +32,59 @@ async function DashboardContent({
   userId: string;
   welcome?: boolean;
 }) {
-  const metrics = await getDashboardMetrics(organization.id, userId);
+  const [metrics, effectivePlan] = await Promise.all([
+    getDashboardMetrics(organization.id, userId),
+    getEffectiveVendorPlan({ organizationId: organization.id }),
+  ]);
 
   const isApproved = organization.status === "approved";
-  const hasActiveSubscription = metrics.planCode !== null;
+  const hasActiveSubscription = metrics.planCode !== null && !effectivePlan.requiresPayment;
+  const isExpiredOrInactive =
+    !hasActiveSubscription &&
+    (Boolean(effectivePlan.status && effectivePlan.status !== "active") || metrics.vehicleCount > 0);
+  const isVehicleLimitReached =
+    !hasActiveSubscription ||
+    (metrics.planLimit !== null && metrics.vehicleCount >= metrics.planLimit);
+  const branchLimit = getBranchLimit(metrics.planCode);
+  const isBranchLimitReached =
+    !hasActiveSubscription ||
+    (branchLimit !== null && metrics.branchCount >= branchLimit);
 
-  const quickActions = [
-    { label: "Add Vehicle", href: hasActiveSubscription ? "/vendor/vehicles" : "/vendor/billing", icon: Car, color: "text-amber-600 bg-amber-50 hover:bg-amber-100" },
+  const addVehicleDisabledReason = !hasActiveSubscription
+    ? "Your subscription has expired. Renew your plan to add vehicles."
+    : isVehicleLimitReached
+      ? `Vehicle limit reached (${metrics.vehicleCount}/${metrics.planLimit}). Upgrade your plan to add more.`
+      : undefined;
+
+  const quickActions: Array<{
+    label: string;
+    href: string;
+    icon: typeof Car;
+    color: string;
+    badge?: number;
+    disabled?: boolean;
+    disabledTitle?: string;
+  }> = [
+    {
+      label: "Add Vehicle",
+      href: "/vendor/vehicles",
+      icon: Car,
+      color: "text-amber-600 bg-amber-50 hover:bg-amber-100",
+      disabled: isVehicleLimitReached,
+      disabledTitle: addVehicleDisabledReason,
+    },
     { label: "View Leads", href: "/vendor/leads", icon: MessageSquare, color: "text-blue-600 bg-blue-50 hover:bg-blue-100", badge: metrics.newLeads > 0 ? metrics.newLeads : undefined },
-    { label: "Manage Branches", href: "/vendor/branches", icon: GitBranch, color: "text-emerald-600 bg-emerald-50 hover:bg-emerald-100" },
+    {
+      label: "Manage Branches",
+      href: "/vendor/branches",
+      icon: GitBranch,
+      color: "text-emerald-600 bg-emerald-50 hover:bg-emerald-100",
+      disabledTitle: isBranchLimitReached
+        ? !hasActiveSubscription
+          ? "Your subscription has expired. Renew to add branches."
+          : `Branch limit reached (${metrics.branchCount}/${branchLimit}).`
+        : undefined,
+    },
     { label: "Analytics", href: "/vendor/analytics", icon: BarChart3, color: "text-purple-600 bg-purple-50 hover:bg-purple-100" },
     { label: "Billing", href: "/vendor/billing", icon: CreditCard, color: "text-slate-600 bg-slate-50 hover:bg-slate-100" },
   ];
@@ -58,8 +104,36 @@ async function DashboardContent({
         </div>
       )}
 
-      {/* High-Converting Upsell Banner */}
-      {!hasActiveSubscription && (
+      {/* Subscription Expired / Hidden Listings Alert Banner */}
+      {isExpiredOrInactive && (
+        <div
+          role="alert"
+          data-testid="vendor-subscription-expired-banner"
+          className="rounded-2xl border border-red-200 bg-red-50 p-6 shadow-sm flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between"
+        >
+          <div className="flex items-start gap-3.5">
+            <AlertTriangle className="h-6 w-6 text-red-600 shrink-0 mt-0.5" />
+            <div>
+              <h3 className="text-base font-bold text-red-900">
+                Your subscription has expired. Your listings are currently hidden. Renew to reactivate.
+              </h3>
+              <p className="mt-1 text-sm text-red-700">
+                All of your vehicles and photographs are safely preserved and will automatically become visible again once your subscription is renewed.
+              </p>
+            </div>
+          </div>
+          <Link
+            href="/vendor/billing"
+            className="inline-flex shrink-0 items-center justify-center gap-2 rounded-xl bg-red-600 px-5 py-3 text-sm font-bold text-white shadow-sm hover:bg-red-700 transition-colors"
+          >
+            <Zap className="h-4 w-4" fill="currentColor" />
+            Renew Plan
+          </Link>
+        </div>
+      )}
+
+      {/* High-Converting Upsell Banner for brand-new unsubscribed vendors */}
+      {!hasActiveSubscription && !isExpiredOrInactive && (
         <div className="relative overflow-hidden rounded-2xl bg-slate-950 p-8 shadow-xl border border-white/5">
           {/* Subtle orange accent line */}
           <div className="absolute top-0 left-0 right-0 h-0.5 bg-gradient-to-r from-primary via-orange-400 to-transparent" />
@@ -119,10 +193,16 @@ async function DashboardContent({
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
         <MetricCard
           label="Active Listings"
-          value={String(metrics.activeListings)}
-          helper={metrics.pendingListings > 0 ? `${metrics.pendingListings} pending approval` : "Live & searchable"}
+          value={String(hasActiveSubscription ? metrics.activeListings : 0)}
+          helper={
+            !hasActiveSubscription
+              ? "Hidden — renew subscription to reactivate"
+              : metrics.pendingListings > 0
+                ? `${metrics.pendingListings} pending approval`
+                : "Live & searchable"
+          }
           icon="car"
-          accent="emerald"
+          accent={hasActiveSubscription ? "emerald" : "amber"}
         />
         <Link href="/vendor/leads" className="block group">
           <div className={`h-full transition-all rounded-2xl ${metrics.newLeads > 0 ? "ring-2 ring-blue-500/50" : ""}`}>
@@ -155,23 +235,40 @@ async function DashboardContent({
       <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
         <h2 className="text-sm font-bold text-slate-400 uppercase tracking-widest mb-4">Quick Actions</h2>
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
-          {quickActions.map(({ label, href, icon: Icon, color, badge }) => (
-            <Link
-              key={label}
-              href={href}
-              className="relative flex flex-col items-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-4 text-sm font-semibold text-slate-600 transition-all hover:border-primary/30 hover:shadow-md hover:-translate-y-0.5 active:scale-[0.98]"
-            >
-              {badge !== undefined && (
-                <span className="absolute -top-1.5 -right-1.5 flex h-5 w-5 items-center justify-center rounded-full bg-red-500 text-xs font-bold text-white">
-                  {badge}
-                </span>
-              )}
-              <div className={`flex h-9 w-9 items-center justify-center rounded-lg ${color}`}>
-                <Icon className="h-5 w-5" />
-              </div>
-              <span className="text-xs text-center leading-tight">{label}</span>
-            </Link>
-          ))}
+          {quickActions.map(({ label, href, icon: Icon, color, badge, disabled, disabledTitle }) =>
+            disabled ? (
+              <button
+                key={label}
+                type="button"
+                disabled
+                title={disabledTitle}
+                data-testid={`quick-action-disabled-${label.toLowerCase().replace(/\s+/g, "-")}`}
+                className="relative flex flex-col items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 px-4 py-4 text-sm font-semibold text-slate-400 cursor-not-allowed opacity-70"
+              >
+                <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-slate-100 text-slate-400">
+                  <Icon className="h-5 w-5" />
+                </div>
+                <span className="text-xs text-center leading-tight">{label}</span>
+              </button>
+            ) : (
+              <Link
+                key={label}
+                href={href}
+                title={disabledTitle}
+                className="relative flex flex-col items-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-4 text-sm font-semibold text-slate-600 transition-all hover:border-primary/30 hover:shadow-md hover:-translate-y-0.5 active:scale-[0.98]"
+              >
+                {badge !== undefined && (
+                  <span className="absolute -top-1.5 -right-1.5 flex h-5 w-5 items-center justify-center rounded-full bg-red-500 text-xs font-bold text-white">
+                    {badge}
+                  </span>
+                )}
+                <div className={`flex h-9 w-9 items-center justify-center rounded-lg ${color}`}>
+                  <Icon className="h-5 w-5" />
+                </div>
+                <span className="text-xs text-center leading-tight">{label}</span>
+              </Link>
+            ),
+          )}
         </div>
       </div>
 

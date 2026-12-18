@@ -12,6 +12,7 @@ export interface BillingRow {
   vendor_id?: string;
   plan_code: string;
   status: string;
+  listings_visible?: boolean;
   vendor_name: string;
   vendor_status?: CanonicalVendorStatus;
   billing_source?: BillingSourceKind;
@@ -33,6 +34,8 @@ const statusBadgeVariant = (status: string) => {
     case "past_due":
       return "warning" as const;
     case "canceled":
+    case "expired":
+    case "unpaid":
       return "destructive" as const;
     case "trialing":
       return "info" as const;
@@ -154,6 +157,27 @@ export function AdminBillingTable({ data }: AdminBillingTableProps) {
               </span>
             )}
           </div>
+        );
+      },
+    },
+    {
+      key: "listings_visible",
+      label: "Listings",
+      sortable: true,
+      render: (val) => {
+        const isVisible = val === true;
+        return (
+          <span
+            data-testid="billing-listings-status"
+            data-listings-visible={isVisible ? "true" : "false"}
+            className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-[11px] font-semibold whitespace-nowrap ${
+              isVisible
+                ? "bg-emerald-50 text-emerald-700 border-emerald-200"
+                : "bg-red-50 text-red-700 border-red-200"
+            }`}
+          >
+            {isVisible ? "Listings Active" : "Listings Hidden"}
+          </span>
         );
       },
     },

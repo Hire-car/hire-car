@@ -3,6 +3,7 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import type { Vehicle } from "@/lib/types";
 import { resolveVehicleImage, type VehicleImageRecord } from "@/lib/image-utils";
 import { getEffectiveVendorPlan } from "@/lib/billing/get-effective-plan";
+import { getActiveSubscribedOrgIds } from "@/lib/billing/subscription-visibility";
 
 export const getCachedVehicleDetails = unstable_cache(
   async function getCachedVehicleDetails(slug: string) {
@@ -100,6 +101,11 @@ export const getCachedVehicleDetails = unstable_cache(
         .limit(20)
     ]);
 
+    // Policy 1: Strict payment enforcement — hide vehicle detail page if subscription is inactive/expired
+    if (effectivePlan.requiresPayment || !effectivePlan.planCode) {
+      return null;
+    }
+
     return {
       vehicle,
       vendorSub: effectivePlan.planCode
@@ -122,7 +128,7 @@ export const getCachedVehicleMetadata = unstable_cache(
       const q = supabase
         .from("vehicles")
         .select(
-          "title, make, model, year, category, price_per_day_aud, is_deleted, vehicle_images(storage_path, approved, sort_order), branches(name, city, state, suburb, status, is_deleted), organizations(status)",
+          "title, make, model, year, category, price_per_day_aud, organization_id, is_deleted, is_public, vehicle_images(storage_path, approved, sort_order), branches(name, city, state, suburb, status, is_deleted), organizations(status)",
         )
         .eq("status", "approved");
       return (isUuid ? q.eq("id", cleanSlug) : q.ilike("slug", cleanSlug)).maybeSingle();
@@ -132,7 +138,7 @@ export const getCachedVehicleMetadata = unstable_cache(
       const q = supabase
         .from("vehicles")
         .select(
-          "title, make, model, year, category, price_per_day_aud, vehicle_images(storage_path, approved, sort_order), branches(name, city, state, status), organizations(status)",
+          "title, make, model, year, category, price_per_day_aud, organization_id, vehicle_images(storage_path, approved, sort_order), branches(name, city, state, status), organizations(status)",
         )
         .eq("status", "approved");
       return (isUuid ? q.eq("id", cleanSlug) : q.ilike("slug", cleanSlug)).maybeSingle();
@@ -146,7 +152,8 @@ export const getCachedVehicleMetadata = unstable_cache(
       (error.code === "42703" ||
         error.code === "PGRST204" ||
         error.message.includes("suburb") ||
-        error.message.includes("is_deleted"))
+        error.message.includes("is_deleted") ||
+        error.message.includes("is_public"))
     ) {
       const fallback = await runMetaLegacy();
       data = fallback.data as unknown as typeof data;
@@ -156,17 +163,27 @@ export const getCachedVehicleMetadata = unstable_cache(
     if (error || !data) return null;
 
     const metaRow = data as unknown as {
+      organization_id?: string | null;
       is_deleted?: boolean | null;
+      is_public?: boolean | null;
       organizations?: { status?: string } | null;
       branches?: { status?: string; is_deleted?: boolean | null } | null;
     };
     if (
       metaRow.is_deleted === true ||
+      metaRow.is_public === false ||
       metaRow.organizations?.status !== "approved" ||
       metaRow.branches?.status !== "approved" ||
       metaRow.branches?.is_deleted === true
     ) {
       return null;
+    }
+
+    if (metaRow.organization_id) {
+      const activeOrgIds = await getActiveSubscribedOrgIds(supabase, [metaRow.organization_id]);
+      if (activeOrgIds && !activeOrgIds.has(metaRow.organization_id)) {
+        return null;
+      }
     }
 
     return data;
@@ -191,14 +208,14 @@ export const getCachedSimilarVehicles = unstable_cache(
     ) => {
       const selectWithSuburb = `
         id, slug, title, make, model, year, seats, fuel, transmission, category,
-        price_per_day_aud, offer_price_aud, weekly_rate_aud, status, instant_book, no_hidden_fees,
+        price_per_day_aud, offer_price_aud, weekly_rate_aud, status, is_deleted, is_public, organization_id, instant_book, no_hidden_fees,
         organizations!inner(name, slug, status),
-        branches!inner(name, city, state, suburb, status),
+        branches!inner(name, city, state, suburb, status, is_deleted),
         vehicle_images(storage_path, approved, sort_order)
       `;
       const selectLegacy = `
         id, slug, title, make, model, year, seats, fuel, transmission, category,
-        price_per_day_aud, offer_price_aud, weekly_rate_aud, status, instant_book,
+        price_per_day_aud, offer_price_aud, weekly_rate_aud, status, organization_id, instant_book,
         organizations!inner(name, slug, status),
         branches!inner(name, city, state, status),
         vehicle_images(storage_path, approved, sort_order)
@@ -213,13 +230,15 @@ export const getCachedSimilarVehicles = unstable_cache(
         .ilike("branches.city", city)
         .eq(filterCol, filterVal)
         .neq("id", currentVehicleId)
-        .limit(limitCount);
+        .limit(limitCount * 2);
 
       if (
         res.error &&
         (res.error.code === "42703" ||
           res.error.code === "PGRST204" ||
           res.error.message.includes("suburb") ||
+          res.error.message.includes("is_deleted") ||
+          res.error.message.includes("is_public") ||
           res.error.message.includes("no_hidden_fees"))
       ) {
         res = (await supabase
@@ -231,9 +250,27 @@ export const getCachedSimilarVehicles = unstable_cache(
           .ilike("branches.city", city)
           .eq(filterCol, filterVal)
           .neq("id", currentVehicleId)
-          .limit(limitCount)) as typeof res;
+          .limit(limitCount * 2)) as typeof res;
       }
-      return res.data ?? [];
+      const rawRows = (res.data ?? []).filter((row) => {
+        const r = row as unknown as {
+          is_deleted?: boolean | null;
+          is_public?: boolean | null;
+          branches?: { is_deleted?: boolean | null } | null;
+        };
+        return r.is_deleted !== true && r.is_public !== false && r.branches?.is_deleted !== true;
+      });
+      const orgIds = rawRows
+        .map((r) => (r as unknown as { organization_id?: string | null }).organization_id)
+        .filter((id): id is string => Boolean(id));
+      const activeOrgIds = orgIds.length > 0 ? await getActiveSubscribedOrgIds(supabase, orgIds) : null;
+      const filteredRows = activeOrgIds
+        ? rawRows.filter((r) => {
+            const oid = (r as unknown as { organization_id?: string | null }).organization_id;
+            return !oid || activeOrgIds.has(oid);
+          })
+        : rawRows;
+      return filteredRows.slice(0, limitCount);
     };
 
     // First try: same city + same category (most relevant)

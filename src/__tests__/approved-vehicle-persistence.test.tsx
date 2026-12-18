@@ -177,6 +177,15 @@ vi.mock("@/lib/supabase/admin", () => {
         return reviewsTable;
       case "featured_placements":
         return featuredPlacementsTable;
+      case "subscriptions":
+        return organizationsTable.map((org) => ({
+          organization_id: org.id,
+          plan_code: "pro",
+          status: "active",
+          payment_source: "manual_offline",
+          stripe_subscription_id: null,
+          current_period_end: null,
+        }));
       default:
         return [];
     }

@@ -23,6 +23,7 @@ import { Card, CardContent } from "@/components/ui/card";
 import { EmptyState } from "@/components/empty-state";
 import { VendorProfileHeader } from "@/components/vendor-profile-header";
 import { createAdminClient } from "@/lib/supabase/admin";
+import { getEffectiveVendorPlan } from "@/lib/billing/get-effective-plan";
 import type { Vehicle } from "@/lib/types";
 import { buildOrganizationSchema, buildAutoRentalSchema, buildFaqSchema, serializeSchemas } from "@/lib/seo";
 import { safeUnstableCache } from "@/lib/cache/safe-cache";
@@ -110,14 +111,8 @@ async function getVendorAndFleet(slug: string): Promise<{ vendor: VendorData; fl
 
   const supabase = createAdminClient();
 
-  // Fetch vehicle count, reviews, and storefront fleet in parallel
-  const [{ count: vehicleCount }, { data: reviewData }, fleet] = await Promise.all([
-    supabase
-      .from("vehicles")
-      .select("id, branches!inner(status)", { count: "exact", head: true })
-      .eq("organization_id", org.id)
-      .eq("status", "approved")
-      .eq("branches.status", "approved"),
+  // Fetch reviews and storefront fleet in parallel (fleet enforces active subscription visibility)
+  const [{ data: reviewData }, fleet] = await Promise.all([
     supabase
       .from("reviews")
       .select("id, customer_name, rating, body, created_at")
@@ -126,6 +121,7 @@ async function getVendorAndFleet(slug: string): Promise<{ vendor: VendorData; fl
       .order("created_at", { ascending: false }),
     getVendorVehicles(org.id),
   ]);
+  const vehicleCount = fleet.length;
 
   const reviewCount = reviewData?.length ?? 0;
   const averageRating =
@@ -169,6 +165,11 @@ async function getVendorAndFleet(slug: string): Promise<{ vendor: VendorData; fl
 const getVendorVehicles = safeUnstableCache(
   async function getVendorVehicles(organizationId: string): Promise<Vehicle[]> {
     const supabase = createAdminClient();
+    // Policy 1 & 2: Hide vehicles on vendor storefront immediately when subscription is expired/canceled
+    const effectivePlan = await getEffectiveVendorPlan({ organizationId, supabase });
+    if (effectivePlan.requiresPayment || !effectivePlan.planCode) {
+      return [];
+    }
     const selectFull = `
       id, slug, title, make, model, year, seats, fuel, transmission, category,
       price_per_day_aud, offer_price_aud, weekly_rate_aud, status, is_deleted, is_public, instant_book, no_hidden_fees,

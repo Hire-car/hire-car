@@ -154,7 +154,7 @@ export async function fetchVendorContextFromDb(userId: string): Promise<VendorCo
       role,
       organizations (
         id, name, slug, status, abn,
-        branches (id, name, city, state, suburb, postcode, address, status, phone, whatsapp, latitude, longitude, service_suburbs)
+        branches (id, name, city, state, suburb, postcode, address, status, is_deleted, phone, whatsapp, latitude, longitude, service_suburbs)
       )
     `;
   const legacySelect = `
@@ -176,6 +176,7 @@ export async function fetchVendorContextFromDb(userId: string): Promise<VendorCo
       error.code === "PGRST204" ||
       error.message.includes("suburb") ||
       error.message.includes("postcode") ||
+      error.message.includes("is_deleted") ||
       error.message.includes("service_suburbs"))
   ) {
     const legacyRes = await supabase
@@ -212,9 +213,11 @@ export async function fetchVendorContextFromDb(userId: string): Promise<VendorCo
         slug: org.slug,
         status: org.status,
         abn: org.abn,
-        // Ensure branches is an array
+        // Exclude soft-deleted branches so active branch lists & limits stay accurate
         branches: Array.isArray(org.branches)
-          ? (org.branches as Array<Record<string, unknown>>).map((b) => ({
+          ? (org.branches as Array<Record<string, unknown>>)
+              .filter((b) => b.status !== "deleted" && b.is_deleted !== true)
+              .map((b) => ({
               id: String(b.id),
               name: String(b.name),
               city: String(b.city),
@@ -542,7 +545,28 @@ export async function getDashboardMetrics(
   return unstable_cache(
     async (orgId: string) => {
       const supabase = createAdminClient();
-      const thirtyDaysAgo = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000).toISOString();
+
+      const fetchActiveBranchCount = async () => {
+        const res = await supabase
+          .from("branches")
+          .select("id", { count: "exact", head: true })
+          .eq("organization_id", orgId)
+          .neq("status", "deleted")
+          .neq("is_deleted", true);
+        if (
+          res.error &&
+          (res.error.code === "42703" ||
+            res.error.code === "PGRST204" ||
+            res.error.message?.includes("is_deleted"))
+        ) {
+          return supabase
+            .from("branches")
+            .select("id", { count: "exact", head: true })
+            .eq("organization_id", orgId)
+            .neq("status", "deleted");
+        }
+        return res;
+      };
 
       const [
         metricsRes,
@@ -551,7 +575,7 @@ export async function getDashboardMetrics(
       ] = await Promise.all([
         supabase.rpc("get_vendor_dashboard_metrics", { org_id: orgId }).single(),
         getVehicleLimitInfo(orgId),
-        supabase.from("branches").select("id", { count: "exact", head: true }).eq("organization_id", orgId),
+        fetchActiveBranchCount(),
       ]);
 
       if (metricsRes.error) throw new Error(`Failed to fetch metrics: ${metricsRes.error.message}`);
