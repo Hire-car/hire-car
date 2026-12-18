@@ -103,8 +103,8 @@ const statusBadgeClass = (status: string) => {
   }
 };
 
-function getInitials(name: string): string {
-  const parts = name.trim().split(/\s+/).filter(Boolean);
+function getInitials(name?: string | null): string {
+  const parts = (name ?? "").trim().split(/\s+/).filter(Boolean);
   if (parts.length === 0) return "?";
   if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
   return `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase();
@@ -182,10 +182,10 @@ export function AdminReviewsTable({
       if (search.trim()) {
         const q = search.toLowerCase();
         const matches =
-          r.customer_name.toLowerCase().includes(q) ||
-          r.vendor_name.toLowerCase().includes(q) ||
-          r.vehicle_title.toLowerCase().includes(q) ||
-          r.body.toLowerCase().includes(q);
+          (r.customer_name ?? "").toLowerCase().includes(q) ||
+          (r.vendor_name ?? "").toLowerCase().includes(q) ||
+          (r.vehicle_title ?? "").toLowerCase().includes(q) ||
+          (r.body ?? "").toLowerCase().includes(q);
         if (!matches) return false;
       }
       return true;
