@@ -1,4 +1,9 @@
 import { createAdminClient } from "@/lib/supabase/admin";
+import {
+  getEffectiveSubscriptionStatusLabel,
+  isOrgSubscriptionBlockingBranchOverride,
+  isSubscriptionRowCurrentlyActive,
+} from "@/lib/billing/subscription-visibility";
 
 export type EffectivePlanSource = "branch" | "organization" | "none";
 
@@ -61,12 +66,6 @@ function isMissingSchemaError(
         error.message?.includes("Could not find"),
     )
   );
-}
-
-function isSubscriptionExpired(currentPeriodEnd?: string | null): boolean {
-  if (!currentPeriodEnd) return false;
-  const periodEndMs = new Date(currentPeriodEnd).getTime();
-  return periodEndMs > 0 && periodEndMs < Date.now();
 }
 
 function formatFallbackPlanName(planCode: string): string {
@@ -229,30 +228,21 @@ async function queryBranchSubscriptionByOrgId(
 }
 
 function isOrgRowAuthorized(orgSub: RawOrgSubRow | null): boolean {
-  if (!orgSub) return false;
-  if (orgSub.status !== "active" || !orgSub.plan_code) return false;
-  if (isSubscriptionExpired(orgSub.current_period_end)) return false;
-
-  if (orgSub.payment_source === "manual_offline") {
-    return true;
-  }
-  if (orgSub.stripe_subscription_id) {
-    return true;
-  }
-  // If neither stripe_subscription_id nor payment_source is explicitly set (e.g. legacy seeded/mock org row),
-  // accept; reject rows where payment_source is 'stripe' or stripe_subscription_id was explicitly nulled without manual_offline.
-  if (orgSub.payment_source === undefined && orgSub.stripe_subscription_id === undefined) {
-    return true;
-  }
-  return false;
+  if (!orgSub || !orgSub.plan_code) return false;
+  return isSubscriptionRowCurrentlyActive(orgSub);
 }
 
 /**
  * Single source of truth for resolving an organization/branch subscription plan:
- *   1. If `branchId` is provided and `public.branch_subscriptions` has an `active` row for it -> branch plan wins.
- *   2. Else if `public.subscriptions` has an `active` authorized row for `organizationId` -> organization plan.
- *   3. Else if no `branchId` was specified and `public.branch_subscriptions` has an `active` row for `organizationId` -> branch plan.
- *   4. Else -> `{ plan: null, requiresPayment: true, source: 'none' }`.
+ *   1. Stripe Single Source of Truth: if `public.subscriptions` has a canceled, past_due,
+ *      unpaid, incomplete, unlinked, or expired row, it ALWAYS fails closed (`requiresPayment: true`)
+ *      and `public.branch_subscriptions` MUST NEVER override it.
+ *   2. If `branchId` is provided and `public.branch_subscriptions` has an `active` row
+ *      (and no blocking org subscription exists) -> branch plan wins.
+ *   3. Else if `public.subscriptions` has an `active` unexpired authorized row -> organization plan.
+ *   4. Else if no `branchId` and no org row exists, and `public.branch_subscriptions` has an
+ *      `active` manual_offline row -> branch plan.
+ *   5. Else -> `{ plan: null, requiresPayment: true, source: 'none' }`.
  */
 export async function getEffectiveVendorPlan({
   organizationId,
@@ -270,24 +260,48 @@ export async function getEffectiveVendorPlan({
     queryOrgSubscription(supabase, organizationId),
   ]);
 
-  if (branchSub && branchSub.status === "active" && branchSub.plan_code) {
-    const plan = await resolvePlanDetails(supabase, branchSub.plan_code);
+  // Policy 2: Stripe / Org Subscription Single Source of Truth.
+  // A canceled, past_due, unpaid, incomplete, unlinked, or expired org subscription
+  // MUST fail closed immediately and can NEVER be overridden by branch_subscriptions.
+  if (orgSub && isOrgSubscriptionBlockingBranchOverride(orgSub)) {
     return {
-      plan,
-      planCode: plan.code,
-      planName: plan.name,
-      vehicleLimit: plan.vehicleLimit,
-      status: "active",
-      source: "branch",
-      requiresPayment: false,
-      paymentSource:
-        branchSub.payment_source === "stripe" ? "stripe" : "manual_offline",
-      currentPeriodEnd: orgSub?.current_period_end ?? null,
-      cancelAtPeriodEnd: Boolean(orgSub?.cancel_at_period_end),
-      billingInterval: orgSub?.billing_interval ?? null,
-      stripeCustomerId: orgSub?.stripe_customer_id ?? null,
-      stripeSubscriptionId: orgSub?.stripe_subscription_id ?? null,
+      plan: null,
+      planCode: null,
+      planName: null,
+      vehicleLimit: null,
+      status: getEffectiveSubscriptionStatusLabel(orgSub),
+      source: "none",
+      requiresPayment: true,
+      paymentSource: null,
+      currentPeriodEnd: orgSub.current_period_end ?? null,
+      cancelAtPeriodEnd: Boolean(orgSub.cancel_at_period_end),
+      billingInterval: orgSub.billing_interval ?? null,
+      stripeCustomerId: orgSub.stripe_customer_id ?? null,
+      stripeSubscriptionId: orgSub.stripe_subscription_id ?? null,
     };
+  }
+
+  if (branchSub && branchSub.status === "active" && branchSub.plan_code) {
+    const branchIsStripe = branchSub.payment_source === "stripe";
+    // Stripe-backed branch_subscriptions rows are only honored when backed by an active unexpired org Stripe sub
+    if (!branchIsStripe || isOrgRowAuthorized(orgSub)) {
+      const plan = await resolvePlanDetails(supabase, branchSub.plan_code);
+      return {
+        plan,
+        planCode: plan.code,
+        planName: plan.name,
+        vehicleLimit: plan.vehicleLimit,
+        status: "active",
+        source: "branch",
+        requiresPayment: false,
+        paymentSource: branchIsStripe ? "stripe" : "manual_offline",
+        currentPeriodEnd: orgSub?.current_period_end ?? null,
+        cancelAtPeriodEnd: Boolean(orgSub?.cancel_at_period_end),
+        billingInterval: orgSub?.billing_interval ?? null,
+        stripeCustomerId: orgSub?.stripe_customer_id ?? null,
+        stripeSubscriptionId: orgSub?.stripe_subscription_id ?? null,
+      };
+    }
   }
 
   if (orgSub && isOrgRowAuthorized(orgSub) && orgSub.plan_code) {
@@ -312,10 +326,15 @@ export async function getEffectiveVendorPlan({
     };
   }
 
-  // Fallback for org-level callers (no branchId passed) when plan only exists on a branch_subscriptions row
-  if (!branchId) {
+  // Fallback for org-level callers (no branchId passed and no blocking org row) when plan only exists on manual_offline branch_subscriptions
+  if (!branchId && !orgSub) {
     const orgBranchSub = await queryBranchSubscriptionByOrgId(supabase, organizationId);
-    if (orgBranchSub && orgBranchSub.status === "active" && orgBranchSub.plan_code) {
+    if (
+      orgBranchSub &&
+      orgBranchSub.status === "active" &&
+      orgBranchSub.plan_code &&
+      orgBranchSub.payment_source !== "stripe"
+    ) {
       const plan = await resolvePlanDetails(supabase, orgBranchSub.plan_code);
       return {
         plan,
@@ -325,13 +344,12 @@ export async function getEffectiveVendorPlan({
         status: "active",
         source: "branch",
         requiresPayment: false,
-        paymentSource:
-          orgBranchSub.payment_source === "stripe" ? "stripe" : "manual_offline",
-        currentPeriodEnd: orgSub?.current_period_end ?? null,
-        cancelAtPeriodEnd: Boolean(orgSub?.cancel_at_period_end),
-        billingInterval: orgSub?.billing_interval ?? null,
-        stripeCustomerId: orgSub?.stripe_customer_id ?? null,
-        stripeSubscriptionId: orgSub?.stripe_subscription_id ?? null,
+        paymentSource: "manual_offline",
+        currentPeriodEnd: null,
+        cancelAtPeriodEnd: false,
+        billingInterval: null,
+        stripeCustomerId: null,
+        stripeSubscriptionId: null,
       };
     }
   }
@@ -341,7 +359,7 @@ export async function getEffectiveVendorPlan({
     planCode: null,
     planName: null,
     vehicleLimit: null,
-    status: orgSub?.status ?? null,
+    status: orgSub ? getEffectiveSubscriptionStatusLabel(orgSub) : null,
     source: "none",
     requiresPayment: true,
     paymentSource: null,
