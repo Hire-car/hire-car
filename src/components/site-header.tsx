@@ -218,8 +218,8 @@ export function SiteHeader({ initialAuth }: SiteHeaderProps = {}) {
               <Link href="/" className="flex items-center gap-3.5 group hover:opacity-95 transition-opacity">
                 <BrandLogo
                   priority
-                  className="h-[34px] w-[116px] transition-transform duration-300 group-hover:scale-105 sm:h-[40px] sm:w-[136px] lg:h-[44px] lg:w-[152px]"
-                  sizes="(max-width: 640px) 120px, (max-width: 1024px) 144px, 160px"
+                  className="h-[32px] w-[110px] transition-transform duration-300 group-hover:scale-105 sm:h-[37px] sm:w-[128px] lg:h-[40px] lg:w-[140px]"
+                  sizes="(max-width: 640px) 116px, (max-width: 1024px) 134px, 148px"
                   imageClassName="object-left mix-blend-multiply"
                 />
               </Link>
@@ -354,7 +354,7 @@ export function SiteHeader({ initialAuth }: SiteHeaderProps = {}) {
             <Link href="/" onClick={closeMobileMenu} className="flex items-center gap-2 pb-6 border-b border-slate-100">
               <BrandLogo
                 priority
-                className="h-[34px] w-[116px]"
+                className="h-[32px] w-[110px]"
                 imageClassName="object-left mix-blend-multiply"
               />
             </Link>

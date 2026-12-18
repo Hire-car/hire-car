@@ -316,15 +316,15 @@ describe("Final Polish: Header Logo, Unified Card Image Frame & Listing Status F
       const { container } = render(
         <BrandLogo
           priority
-          className="h-[34px] w-[116px] sm:h-[40px] sm:w-[136px] lg:h-[44px] lg:w-[152px]"
-          sizes="(max-width: 640px) 120px, (max-width: 1024px) 144px, 160px"
+          className="h-[32px] w-[110px] sm:h-[37px] sm:w-[128px] lg:h-[40px] lg:w-[140px]"
+          sizes="(max-width: 640px) 116px, (max-width: 1024px) 134px, 148px"
         />,
       );
 
       const wrapper = container.firstElementChild;
-      expect(wrapper?.className).toContain("h-[34px]");
-      expect(wrapper?.className).toContain("sm:h-[40px]");
-      expect(wrapper?.className).toContain("lg:h-[44px]");
+      expect(wrapper?.className).toContain("h-[32px]");
+      expect(wrapper?.className).toContain("sm:h-[37px]");
+      expect(wrapper?.className).toContain("lg:h-[40px]");
       expect(wrapper?.className).not.toContain("md:h-[44px]");
 
       const img = container.querySelector("img");
@@ -335,8 +335,9 @@ describe("Final Polish: Header Logo, Unified Card Image Frame & Listing Status F
 
     it("keeps SiteHeader logo scaled cleanly and preserves DashboardShell admin badge & public link", () => {
       const headerSrc = fs.readFileSync(path.join(rootDir, "src/components/site-header.tsx"), "utf-8");
-      expect(headerSrc).toContain("h-[34px] w-[116px]");
-      expect(headerSrc).toContain("lg:h-[44px] lg:w-[152px]");
+      expect(headerSrc).toContain("h-[32px] w-[110px]");
+      expect(headerSrc).toContain("sm:h-[37px] sm:w-[128px]");
+      expect(headerSrc).toContain("lg:h-[40px] lg:w-[140px]");
 
       const shellSrc = fs.readFileSync(path.join(rootDir, "src/components/dashboard-shell.tsx"), "utf-8");
       expect(shellSrc).toContain("Public marketplace");
