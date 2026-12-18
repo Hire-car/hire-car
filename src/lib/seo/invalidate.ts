@@ -27,6 +27,7 @@ export async function invalidatePseo(input: PseoInvalidationInput = {}) {
     const citySlug = cityToSlug(input.city);
     revalidatePath(`/locations/${citySlug}`);
     revalidatePath(`/locations/${citySlug}/suburbs/[suburb]`, "page");
+    revalidatePath(`/locations/${citySlug}/suburbs/[suburb]/[category]`, "page");
     if (input.category) {
       revalidatePath(`/locations/${citySlug}/${categoryToSlug(input.category)}`);
     }
@@ -44,9 +45,14 @@ export async function invalidatePseo(input: PseoInvalidationInput = {}) {
   }
 
   revalidatePath("/sitemap.xml");
+  revalidatePath("/sitemap/0.xml");
+  revalidatePath("/sitemap/1.xml");
+  revalidatePath("/sitemap/2.xml");
 
   // Purge data cache tags (Next 16 updateTag + 2-arg revalidateTag(..., "max"))
   safeInvalidateTag("vehicles");
+  safeInvalidateTag("branches");
+  safeInvalidateTag("seo-discovery");
   safeInvalidateTag("public");
   safeInvalidateTag("featured");
   safeInvalidateTag("stats");
@@ -59,6 +65,7 @@ export async function invalidateBlog(slug?: string) {
     revalidatePath(`/blog/${slug}`);
   }
   revalidatePath("/sitemap.xml");
+  revalidatePath("/sitemap/0.xml");
 
   // Purge data cache tag for blog
   safeInvalidateTag("blog");

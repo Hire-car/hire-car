@@ -190,6 +190,7 @@ export function buildAutoRentalSchema(input: {
   state?: string;
   phone?: string | null;
   email?: string | null;
+  rating?: { value: number; count: number } | null;
 }) {
   const schema: Record<string, unknown> = {
     "@context": "https://schema.org",
@@ -207,6 +208,17 @@ export function buildAutoRentalSchema(input: {
       addressLocality: input.city,
       addressRegion: input.state,
       addressCountry: "AU",
+    };
+  }
+
+  // Emit AggregateRating ONLY when backed by real published reviews (count > 0)
+  if (input.rating && input.rating.count > 0 && input.rating.value > 0) {
+    schema.aggregateRating = {
+      "@type": "AggregateRating",
+      ratingValue: input.rating.value,
+      reviewCount: input.rating.count,
+      bestRating: 5,
+      worstRating: 1,
     };
   }
 

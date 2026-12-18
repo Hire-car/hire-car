@@ -53,15 +53,15 @@ describe("Suburb SEO & Inventory Accuracy (Targeted Checks)", () => {
   });
 
   // Scenario 2: Local inventory unavailable but metro inventory available
-  it("scenario 2: handles local inventory unavailable but metro inventory available (noindex & metro fallback description)", () => {
+  it("scenario 2: indexes published suburb with active metro inventory while keeping metro fallback copy honest", () => {
     const indexing = evaluateSuburbIndexing({
       localInventoryCount: 0,
       hasVerifiedCoverage: false,
       metroInventoryCount: 40,
     });
 
-    // CRITICAL SEO RULE: Do not index an empty suburb page merely because other vehicles exist elsewhere in the city
-    expect(indexing.index).toBe(false);
+    // Published curated suburbs backed by active Greater Metro fleet default to indexable
+    expect(indexing.index).toBe(true);
     expect(indexing.follow).toBe(true);
 
     const desc = getSuburbInventoryDescription({

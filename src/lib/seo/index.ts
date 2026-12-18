@@ -1,4 +1,5 @@
 export * from "./constants";
+export * from "./indexing";
 export * from "./categories";
 export * from "./slugs";
 export * from "./guards";

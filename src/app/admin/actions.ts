@@ -349,17 +349,33 @@ export async function moderateReview(rawAction: string, rawReviewId: string, raw
   });
 
   if (action === "delete") {
-    // Fetch review before deletion to capture in audit trail
+    // Fetch review before soft-deletion to capture in audit trail
     const { data: reviewData } = await supabase
       .from("reviews")
       .select("id, organization_id, vehicle_id, customer_name, rating, status")
       .eq("id", reviewId)
       .single();
 
-    const { error } = await supabase
+    const now = new Date().toISOString();
+    let { error } = await supabase
       .from("reviews")
-      .delete()
+      .update({
+        status: "deleted",
+        is_deleted: true,
+        deleted_at: now,
+        updated_by_admin_id: user.id,
+        updated_at: now,
+      })
       .eq("id", reviewId);
+
+    // Graceful fallback if soft-delete columns aren't yet present in legacy DB
+    if (error && (error.code === "42703" || error.code === "PGRST204")) {
+      const legacy = await supabase
+        .from("reviews")
+        .update({ status: "rejected" })
+        .eq("id", reviewId);
+      error = legacy.error;
+    }
 
     if (error) {
       throw new Error(`Failed to delete review: ${error.message}`);
@@ -371,11 +387,17 @@ export async function moderateReview(rawAction: string, rawReviewId: string, raw
       action: "moderation_delete",
       resource_type: "review",
       resource_id: reviewId,
-      metadata: { reason, deleted_review: reviewData },
+      metadata: { reason, soft_deleted_review: reviewData },
     });
 
     revalidatePath("/admin/reviews");
     revalidatePath("/admin");
+    revalidatePath("/");
+    revalidatePath("/locations/[city]", "page");
+    revalidatePath("/vendors/[slug]", "page");
+    safeRevalidateTag("reviews");
+    safeRevalidateTag("testimonials");
+    safeRevalidateTag("vendors");
     return { success: true };
   }
 
@@ -417,6 +439,12 @@ export async function moderateReview(rawAction: string, rawReviewId: string, raw
 
   revalidatePath("/admin/reviews");
   revalidatePath("/admin");
+  revalidatePath("/");
+  revalidatePath("/locations/[city]", "page");
+  revalidatePath("/vendors/[slug]", "page");
+  safeRevalidateTag("reviews");
+  safeRevalidateTag("testimonials");
+  safeRevalidateTag("vendors");
   return { success: true };
 }
 

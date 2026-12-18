@@ -6,9 +6,10 @@ import { SearchWidget } from "@/components/search-widget";
 import { LocationCard } from "@/components/location-card";
 import { TrustSignals } from "@/components/trust-signals";
 import { HowItWorks } from "@/components/how-it-works";
-import { TestimonialCard } from "@/components/testimonial-card";
+import { ReviewCarousel } from "@/components/reviews/review-carousel";
 import { SiteFooter } from "@/components/site-footer";
-import { FEATURED_VEHICLES_LIMIT, getActiveFeaturedVehicles, getApprovedTestimonials, getMarketplaceStats, getCachedHomepageCityStats } from "@/lib/data/featured";
+import { FEATURED_VEHICLES_LIMIT, getActiveFeaturedVehicles, getMarketplaceStats, getCachedHomepageCityStats } from "@/lib/data/featured";
+import { getPublishedReviews } from "@/lib/data/reviews";
 import { searchVehicles } from "@/lib/search/typesense";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { MotionScroll } from "@/components/motion-scroll";
@@ -60,12 +61,12 @@ const browseCategories = [
 export default async function Home() {
   const [
     featuredFromDb,
-    testimonials,
+    publishedReviewsSummary,
     stats,
     cityDataMap,
   ] = await Promise.all([
     getActiveFeaturedVehicles(),
-    getApprovedTestimonials(4),
+    getPublishedReviews({ limit: 12 }),
     getMarketplaceStats(),
     getCachedHomepageCityStats(),
   ]);
@@ -245,30 +246,16 @@ export default async function Home() {
           </Section>
         )}
 
-        {/* ===== 5. TESTIMONIALS (real approved reviews only) ===== */}
-        {testimonials.length > 0 && (
+        {/* ===== 5. CUSTOMER REVIEWS CAROUSEL (real published reviews only) ===== */}
+        {publishedReviewsSummary.reviews.length > 0 && (
           <Section variant="default" size="md" container>
-            <MotionScroll variant="fade-up" className="mb-10 text-center">
-              <h2 className="text-3xl font-extrabold tracking-tight text-foreground sm:text-4xl">
-                What Our Customers Say
-              </h2>
-              <p className="mt-3 text-muted-foreground text-lg max-w-2xl mx-auto">
-                Verified reviews from renters across Australia
-              </p>
-            </MotionScroll>
-
-            <MotionScroll variant="stagger-container" className="grid grid-cols-1 md:grid-cols-2 gap-6">
-              {testimonials.map((testimonial) => (
-                <MotionScroll key={testimonial.id} variant="stagger-item">
-                  <TestimonialCard
-                    quote={testimonial.quote}
-                    author={testimonial.author}
-                    location={testimonial.location}
-                    rating={testimonial.rating}
-                  />
-                </MotionScroll>
-              ))}
-            </MotionScroll>
+            <ReviewCarousel
+              reviews={publishedReviewsSummary.reviews}
+              heading="What Our Customers Say"
+              subheading="Genuine published reviews from renters across Australia"
+              averageRating={publishedReviewsSummary.averageRating}
+              totalCount={publishedReviewsSummary.count}
+            />
           </Section>
         )}
 

@@ -75,8 +75,12 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    // Require a genuine prior interaction: the reviewer must have an existing
-    // lead (enquiry) with this vendor (and the specific vehicle, when provided).
+    // Check for a genuine prior enquiry/booking with this vendor (and vehicle when provided).
+    // No mandatory SMS OTP is required:
+    //  - If a matching lead exists, the review is marked `is_verified = true` (one review per enquiry).
+    //  - If no lead exists, authenticated customer feedback is still accepted as unverified
+    //    (`is_verified = false`, `status = 'pending'`) for admin moderation, with duplicate
+    //    and spam protection enforced server-side.
     let leadQuery = supabase
       .from("leads")
       .select("id, vehicle_id")
@@ -90,31 +94,40 @@ export async function POST(request: NextRequest) {
     }
 
     const { data: leadRows } = await leadQuery;
-    const lead = leadRows?.[0];
+    const lead = leadRows?.[0] ?? null;
 
-    if (!lead) {
-      return NextResponse.json(
-        { error: "You can only review vendors you have enquired with." },
-        { status: 403 },
-      );
+    if (lead) {
+      const { data: existingReview } = await supabase
+        .from("reviews")
+        .select("id")
+        .eq("lead_id", lead.id)
+        .maybeSingle();
+
+      if (existingReview) {
+        return NextResponse.json(
+          { error: "You have already reviewed this enquiry." },
+          { status: 409 },
+        );
+      }
+    } else {
+      // Prevent duplicate unverified submissions from the same customer for the same vendor
+      const { data: recentDuplicate } = await supabase
+        .from("reviews")
+        .select("id")
+        .eq("organization_id", payload.data.organizationId)
+        .eq("customer_name", profile.full_name || "Customer")
+        .eq("body", payload.data.body)
+        .maybeSingle();
+
+      if (recentDuplicate) {
+        return NextResponse.json(
+          { error: "You have already submitted this review." },
+          { status: 409 },
+        );
+      }
     }
 
-    // Prevent duplicate reviews: one review per enquiry (enforced by a unique
-    // index on reviews.lead_id; this is the friendly pre-check).
-    const { data: existingReview } = await supabase
-      .from("reviews")
-      .select("id")
-      .eq("lead_id", lead.id)
-      .maybeSingle();
-
-    if (existingReview) {
-      return NextResponse.json(
-        { error: "You have already reviewed this enquiry." },
-        { status: 409 },
-      );
-    }
-
-    // AI moderation check (uses the trusted profile name).
+    // AI spam / policy moderation check (uses the trusted profile name).
     const reviewerName = profile.full_name || "Customer";
     const moderationResult = await evaluateReview({
       customerName: reviewerName,
@@ -122,19 +135,41 @@ export async function POST(request: NextRequest) {
       body: payload.data.body,
     });
 
-    const status = moderationResult.isApproved ? "approved" : "rejected";
+    // Verified lead reviews that pass automated screening can publish; unverified customer
+    // feedback always enters the admin moderation queue (`pending`) unless flagged as spam.
+    const isVerified = Boolean(lead);
+    const status = !moderationResult.isApproved
+      ? "rejected"
+      : isVerified
+        ? "approved"
+        : "pending";
 
-    const { error: insertError } = await supabase
-      .from("reviews")
-      .insert({
-        lead_id: lead.id,
-        organization_id: payload.data.organizationId,
-        vehicle_id: payload.data.vehicleId || lead.vehicle_id || null,
-        customer_name: reviewerName,
-        rating: payload.data.rating,
-        body: payload.data.body,
-        status: status,
-      });
+    const now = new Date().toISOString();
+    const baseInsert = {
+      lead_id: lead?.id ?? null,
+      organization_id: payload.data.organizationId,
+      vehicle_id: payload.data.vehicleId || lead?.vehicle_id || null,
+      customer_name: reviewerName,
+      rating: payload.data.rating,
+      body: payload.data.body,
+      status,
+    };
+
+    let { error: insertError } = await supabase.from("reviews").insert({
+      ...baseInsert,
+      reviewed_at: now,
+      review_source: isVerified ? "booking_enquiry" : "customer_web",
+      is_verified: isVerified,
+      is_deleted: false,
+    });
+
+    if (
+      insertError &&
+      (insertError.code === "42703" || insertError.code === "PGRST204")
+    ) {
+      const legacyInsert = await supabase.from("reviews").insert(baseInsert);
+      insertError = legacyInsert.error;
+    }
 
     if (insertError) {
       // Unique-violation safety net if two requests race past the pre-check.
@@ -148,7 +183,10 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: "Failed to submit review" }, { status: 500 });
     }
 
-    return NextResponse.json({ success: true, status: status }, { status: 201 });
+    return NextResponse.json(
+      { success: true, status, isVerified },
+      { status: 201 },
+    );
   } catch (error) {
     console.error("[Review API] Exception:", error instanceof Error ? error.message : "unknown");
     return NextResponse.json({ error: "Internal server error" }, { status: 500 });

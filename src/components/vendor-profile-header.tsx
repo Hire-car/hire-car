@@ -25,6 +25,7 @@ export interface VendorProfileHeaderProps {
   reviewCount: number;
   description: string | null;
   memberSince?: number;
+  logoUrl?: string | null;
 }
 
 function StarDisplay({ rating }: { rating: number }) {
@@ -54,14 +55,24 @@ export function VendorProfileHeader({
   reviewCount,
   description,
   memberSince,
+  logoUrl,
 }: VendorProfileHeaderProps) {
   return (
     <Card variant="elevated" className="p-6 md:p-8">
       <CardContent className="p-0">
         <div className="flex flex-col md:flex-row md:items-start gap-6">
-          {/* Avatar / Logo placeholder */}
-          <div className="flex h-20 w-20 shrink-0 items-center justify-center rounded-xl bg-muted border border-border">
-            <Building2 className="h-10 w-10 text-muted-foreground" />
+          {/* Avatar / Logo */}
+          <div className="flex h-20 w-20 shrink-0 items-center justify-center rounded-xl bg-white border border-border overflow-hidden">
+            {logoUrl ? (
+              // eslint-disable-next-line @next/next/no-img-element
+              <img
+                src={logoUrl}
+                alt={`${name} logo`}
+                className="h-full w-full object-contain p-1.5"
+              />
+            ) : (
+              <Building2 className="h-10 w-10 text-muted-foreground" />
+            )}
           </div>
 
           {/* Info */}

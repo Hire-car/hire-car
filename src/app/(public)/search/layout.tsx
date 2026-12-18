@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { NOINDEX_FOLLOW_ROBOTS } from "@/lib/seo/indexing";
 
 export const metadata: Metadata = {
   title: "Search Vehicles | Hire Car",
@@ -7,11 +8,7 @@ export const metadata: Metadata = {
   // of the index (query-string permutations would create thin/duplicate URLs).
   // Self-canonical collapses those permutations to the clean path.
   alternates: { canonical: "/search" },
-  robots: {
-    index: true,
-    follow: true,
-    googleBot: { index: true, follow: true },
-  },
+  robots: NOINDEX_FOLLOW_ROBOTS,
 };
 
 export default function SearchLayout({

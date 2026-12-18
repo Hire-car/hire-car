@@ -43,8 +43,9 @@ describe("Programmatic SEO Suburbs Registry", () => {
 
   it("returns curated suburbs for a city", () => {
     const sydneySuburbs = getSuburbsForCity("sydney");
-    expect(sydneySuburbs.length).toBe(9);
+    expect(sydneySuburbs.length).toBe(10);
     expect(sydneySuburbs.some((s) => s.slug === "parramatta")).toBe(true);
+    expect(sydneySuburbs.some((s) => s.slug === "bankstown")).toBe(true);
 
     const melbSuburbs = getSuburbsForCity("melbourne");
     expect(melbSuburbs.length).toBe(8);
@@ -55,7 +56,7 @@ describe("Programmatic SEO Suburbs Registry", () => {
 
   it("returns all curated suburbs across all metro areas", () => {
     const all = getAllCuratedSuburbs();
-    expect(all.length).toBe(24); // 9 Sydney + 8 Melbourne + 7 Perth
+    expect(all.length).toBe(25); // 10 Sydney + 8 Melbourne + 7 Perth
   });
 
   it("correctly identifies known and unknown suburbs", () => {

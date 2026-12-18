@@ -3,6 +3,7 @@ import { createServerClient } from "@supabase/ssr";
 import { isVendorPreOrgPath } from "@/lib/routing";
 import { isAllowlistedAdminEmail } from "@/lib/security/admin-allowlist";
 import { redirectWithCookies as baseRedirectWithCookies } from "@/lib/security/cookies";
+import { isPrivateNoIndexPath } from "@/lib/seo/indexing";
 
 export async function middleware(request: NextRequest) {
   const path = request.nextUrl.pathname;
@@ -27,24 +28,42 @@ export async function middleware(request: NextRequest) {
     path.startsWith("/messages") ||
     isAdminRoute;
 
+  const isPrivateNoIndex = isPrivateNoIndexPath(path);
+
   // FAST-PATH: Return immediately for public pages, static assets, and unauthenticated routes.
   // Avoids instantiating Supabase clients or parsing cookies on public traffic.
   if (!isProtectedRoute) {
-    return NextResponse.next({ request });
+    const publicResponse = NextResponse.next({ request });
+    if (isPrivateNoIndex) {
+      publicResponse.headers.set("X-Robots-Tag", "noindex, nofollow");
+    }
+    return publicResponse;
   }
 
   let response = NextResponse.next({
     request,
   });
+  if (isPrivateNoIndex) {
+    response.headers.set("X-Robots-Tag", "noindex, nofollow");
+  }
 
-  const redirectWithCookies = (redirectUrl: URL, status = 307) =>
-    baseRedirectWithCookies(response, redirectUrl, status);
+  const redirectWithCookies = (redirectUrl: URL, status = 307) => {
+    const redirectResponse = baseRedirectWithCookies(response, redirectUrl, status);
+    if (isPrivateNoIndex) {
+      redirectResponse.headers.set("X-Robots-Tag", "noindex, nofollow");
+    }
+    return redirectResponse;
+  };
 
   const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
   const supabaseKey = process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY;
 
   if (!supabaseUrl || !supabaseKey) {
-    return response;
+    if (isPrivateNoIndex) {
+    response.headers.set("X-Robots-Tag", "noindex, nofollow");
+  }
+
+  return response;
   }
 
   const supabase = createServerClient(supabaseUrl, supabaseKey, {
@@ -123,6 +142,10 @@ export async function middleware(request: NextRequest) {
       redirectUrl.searchParams.set("from", from);
       return redirectWithCookies(redirectUrl);
     }
+  }
+
+  if (isPrivateNoIndex) {
+    response.headers.set("X-Robots-Tag", "noindex, nofollow");
   }
 
   return response;

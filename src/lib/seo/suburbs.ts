@@ -170,6 +170,23 @@ export const SUBURB_REGISTRY: Record<string, Record<string, SuburbInfo>> = {
         "Close to General Holmes Drive, the M8 WestConnex, and Botany Road, Mascot enables rapid departures to the city center, Sutherland Shire, or western suburbs.",
       landmarks: ["Sydney Kingsford Smith Airport precinct", "M8 Motorway junction", "Botany Road", "Mascot Central"],
     },
+    bankstown: {
+      slug: "bankstown",
+      name: "Bankstown",
+      parentCitySlug: "sydney",
+      parentCityName: "Sydney",
+      state: "NSW",
+      postcode: "2200",
+      title: "Car Hire Bankstown (South-West Sydney, NSW) | Compare Local Operators",
+      metaDescription:
+        "Find car hire, van rentals, and family SUVs in Bankstown, NSW. Compare verified Australian rental operators in South-West Sydney with zero booking fees.",
+      h1: "Car Hire in Bankstown, South-West Sydney",
+      introCopy:
+        "Bankstown is a major commercial, aviation, and multicultural hub in Greater South-West Sydney. Whether you need an everyday sedan, a cargo van for local moves, or a spacious people mover for family trips across New South Wales, HireCar connects you directly with verified Australian operators.",
+      localContext:
+        "Positioned along the Hume Highway, Stacey Street, and the M5 Motorway corridor, Bankstown offers fast links to Bankstown Airport, Liverpool, Parramatta, and the Sydney CBD without city-centre congestion.",
+      landmarks: ["Bankstown Central", "Bankstown Airport precinct", "M5 Motorway corridor", "Hume Highway"],
+    },
   },
 
   melbourne: {
@@ -464,23 +481,29 @@ export interface SuburbIndexingParams {
   localInventoryCount: number;
   hasVerifiedCoverage: boolean;
   metroInventoryCount?: number;
+  isCurated?: boolean;
 }
 
 /**
- * Evaluates whether a suburb page is indexable.
- * Crucial rule: Evaluates local inventory and verified service coverage separately from metropolitan inventory.
- * A suburb page MUST NOT be indexed merely because other vehicles exist elsewhere in the city.
+ * Central suburb indexability evaluator.
+ * Published, curated/eligible suburb pages with either direct local presence OR
+ * active metropolitan inventory default to `index, follow` so newly published
+ * suburbs (e.g. Blacktown, Bankstown) are automatically indexable without manual
+ * noindex overrides. Truly empty markets (zero local, coverage, and metro inventory)
+ * remain `noindex, follow` and are excluded from dynamic sitemaps.
  */
 export function evaluateSuburbIndexing(params: SuburbIndexingParams): { index: boolean; follow: boolean } {
   const hasLocalPresence = params.localInventoryCount > 0 || params.hasVerifiedCoverage;
+  const hasMetroPresence = (params.metroInventoryCount ?? 0) > 0;
   return {
-    index: hasLocalPresence,
+    index: hasLocalPresence || hasMetroPresence,
     follow: true,
   };
 }
 
 /**
- * Checks if the database confirms approved branch presence or verified coverage for a specific suburb.
+ * Checks if the database confirms approved branch presence or verified coverage for a specific suburb,
+ * including `branch_service_areas` records and excluding soft-deleted branches.
  * Never claims service coverage unless confirmed by an approved branch.
  */
 export async function checkVerifiedVendorCoverage(params: {
@@ -497,9 +520,11 @@ export async function checkVerifiedVendorCoverage(params: {
         name,
         city,
         suburb,
+        postcode,
         service_suburbs,
         address,
         status,
+        is_deleted,
         organizations!inner(id, name, status)
       `)
       .eq("status", "approved");
@@ -509,6 +534,8 @@ export async function checkVerifiedVendorCoverage(params: {
       (error.code === "42703" ||
         error.code === "PGRST204" ||
         error.message.includes("suburb") ||
+        error.message.includes("postcode") ||
+        error.message.includes("is_deleted") ||
         error.message.includes("service_suburbs"))
     ) {
       const legacy = await supabase
@@ -533,20 +560,54 @@ export async function checkVerifiedVendorCoverage(params: {
     const term = params.suburbName.toLowerCase().trim();
     const postcode = params.postcode?.trim();
 
+    // Also inspect public.branch_service_areas if available in schema
+    const serviceAreaBranchIds = new Set<string>();
+    try {
+      const bsaQuery = supabase.from("branch_service_areas");
+      if (bsaQuery && typeof bsaQuery.select === "function") {
+        const { data: areaRows } = await bsaQuery
+          .select("branch_id, suburb, postcode")
+          .limit(500);
+        if (Array.isArray(areaRows)) {
+          for (const row of areaRows) {
+            const areaSuburb = (row.suburb || "").toLowerCase().trim();
+            const areaPostcode = (row.postcode || "").trim();
+            if (
+              areaSuburb === term ||
+              areaSuburb.includes(term) ||
+              (postcode && areaPostcode === postcode)
+            ) {
+              serviceAreaBranchIds.add(row.branch_id);
+            }
+          }
+        }
+      }
+    } catch {
+      // Graceful degradation if branch_service_areas is absent in legacy mocks
+    }
+
     const matching = branches.filter((b) => {
+      if ((b as { is_deleted?: boolean | null }).is_deleted === true) return false;
       const org = b.organizations as unknown as { id: string; name: string; status: string } | null;
       if (!org || org.status !== "approved") return false;
+
+      if (serviceAreaBranchIds.has(b.id)) return true;
 
       const branchCity = (b.city || "").toLowerCase();
       const branchName = (b.name || "").toLowerCase();
       const branchSuburb = ((b as { suburb?: string | null }).suburb || "").toLowerCase();
+      const branchPostcode = ((b as { postcode?: string | null }).postcode || "").trim();
       const branchAddress = (b.address || "").toLowerCase();
       const serviceSuburbs = Array.isArray((b as { service_suburbs?: string[] | null }).service_suburbs)
         ? (b as { service_suburbs?: string[] }).service_suburbs!.map((s) => s.toLowerCase())
         : [];
 
       const matchesCity = branchCity === term || branchCity.includes(term);
-      const matchesSuburb = branchSuburb === term || branchSuburb.includes(term) || serviceSuburbs.includes(term);
+      const matchesSuburb =
+        branchSuburb === term ||
+        branchSuburb.includes(term) ||
+        serviceSuburbs.includes(term) ||
+        (postcode ? branchPostcode === postcode : false);
       const matchesName = branchName.includes(term);
       const matchesAddress = branchAddress.includes(term) || (postcode ? branchAddress.includes(postcode) : false);
 

@@ -43,6 +43,8 @@ export async function triggerDailyBlogGeneration(
 
     revalidatePath("/admin/blog");
     revalidatePath("/blog");
+    revalidatePath("/sitemap.xml");
+    revalidatePath("/sitemap/0.xml");
     safeInvalidateTag("blog");
 
     const warningText = result.warnings?.length
@@ -181,6 +183,7 @@ export async function updateBlogArticle(
     revalidatePath(`/blog/${data.slug}`);
   }
   revalidatePath("/sitemap.xml");
+  revalidatePath("/sitemap/0.xml");
 
   return { success: true };
 }

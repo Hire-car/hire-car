@@ -121,11 +121,17 @@ describe("Hire Car Marketplace Client Requirements Enhancements", () => {
       );
     });
 
-    it("deletes a review permanently and creates audit log", async () => {
+    it("soft-deletes a review (reversible) and creates audit log", async () => {
       await moderateReview("delete", reviewId, "Spam review removed");
 
       expect(mockFrom).toHaveBeenCalledWith("reviews");
-      expect(mockDelete).toHaveBeenCalled();
+      expect(mockUpdate).toHaveBeenCalledWith(
+        expect.objectContaining({
+          status: "deleted",
+          is_deleted: true,
+        })
+      );
+      expect(mockDelete).not.toHaveBeenCalled();
       expect(mockFrom).toHaveBeenCalledWith("audit_logs");
       expect(mockInsert).toHaveBeenCalledWith(
         expect.objectContaining({
