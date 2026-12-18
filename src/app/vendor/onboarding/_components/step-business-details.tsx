@@ -26,7 +26,7 @@ export function StepBusinessDetails({
       />
       <FormField
         id="abn"
-        label="ABN"
+        label="ABN (Optional)"
         value={formData.abn}
         error={errors.abn}
         inputMode="numeric"

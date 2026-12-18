@@ -541,7 +541,7 @@ describe("Owner-Only /admin/subscriptions, Reverted /admin/vendors, Finance RBAC
     fireEvent.change(getByLabelText("Billing Email *"), {
       target: { value: "ops@pacificrentals.com.au" },
     });
-    fireEvent.change(getByLabelText("ABN (11 Digits) *"), {
+    fireEvent.change(getByLabelText("ABN (11 Digits, Optional)"), {
       target: { value: "51 824 753 556" },
     });
     fireEvent.change(getByLabelText("Branch Name *"), {

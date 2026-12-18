@@ -217,16 +217,15 @@ export function CreateVendorBranchModal({ plans }: CreateVendorBranchModalProps)
                     htmlFor="sub-create-vendor-abn"
                     className="text-xs font-medium text-foreground"
                   >
-                    ABN (11 Digits) *
+                    ABN (11 Digits, Optional)
                   </label>
                   <input
                     id="sub-create-vendor-abn"
                     type="text"
-                    required
                     inputMode="numeric"
                     value={abn}
                     onChange={(e) => setAbn(e.target.value)}
-                    placeholder="51 824 753 556"
+                    placeholder="51 824 753 556 (Optional)"
                     className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-primary/50"
                   />
                 </div>

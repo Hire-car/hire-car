@@ -31,6 +31,7 @@ function isMissingVehicleColumnError(
       error.message?.includes("suburb") ||
       error.message?.includes("is_deleted") ||
       error.message?.includes("deleted_at") ||
+      error.message?.includes("is_public") ||
       error.message?.includes("vehicle_images") ||
       error.message?.includes("invalid input value for enum"),
     )
@@ -79,10 +80,12 @@ export async function syncVehicleCompletenessStatus(vehicleId: string, supabase:
   const { data: vehicle } = await supabase.from("vehicles").select("*").eq("id", vehicleId).single();
   if (!vehicle) return;
 
-  // Verify that the organization has an active paid subscription before approving/publishing.
-  // Optional profile fields (VIN, license plate, color, gallery images) do NOT block publication
-  // and must never demote an approved listing back to pending, suspended, or evict it from search.
+  // Optional fields (VIN, license plate, color, notes, gallery images) NEVER block
+  // publication or demote an approved listing to pending/suspended.
+  // Payment/subscription state controls public visibility (`is_public` + search index)
+  // WITHOUT overriding `status` (which stays "approved" unless manually moderated by admin).
   const limitInfo = await getVehicleLimitInfo(vehicle.organization_id, vehicle.branch_id);
+  const shouldBePublic = Boolean(limitInfo.hasActiveSubscription);
 
   if (
     vehicle.status !== "suspended" &&
@@ -90,31 +93,29 @@ export async function syncVehicleCompletenessStatus(vehicleId: string, supabase:
     vehicle.status !== "deleted" &&
     vehicle.status !== "archived"
   ) {
-    const newStatus = limitInfo.hasActiveSubscription ? "approved" : "pending";
-    if (vehicle.status !== newStatus) {
-      await supabase.from("vehicles").update({ status: newStatus }).eq("id", vehicleId);
-
-      // Vehicle approval and individual image approval are treated strictly independently.
-      // Changing vehicle publication status must not overwrite independent image moderation decisions.
-
-      // Create search index job since status changed
-      await supabase.from("search_index_jobs").insert({
-        vehicle_id: vehicleId,
-        operation: newStatus === "approved" ? "upsert" : "delete",
-        status: "pending",
-      }).then(async () => {
-        await processSearchIndexJobs();
-      });
-    } else if (newStatus === "approved") {
-      // Vehicle remains approved — ensure search index is refreshed (even with 0 images)
-      await supabase.from("search_index_jobs").insert({
-        vehicle_id: vehicleId,
-        operation: "upsert",
-        status: "pending",
-      }).then(async () => {
-        await processSearchIndexJobs();
-      });
+    // Sync `is_public` gracefully when the column exists in the schema
+    const currentIsPublic = (vehicle as { is_public?: boolean | null }).is_public;
+    if (currentIsPublic !== undefined && currentIsPublic !== shouldBePublic) {
+      const { error: pubErr } = await supabase
+        .from("vehicles")
+        .update({ is_public: shouldBePublic })
+        .eq("id", vehicleId);
+      if (pubErr && !isMissingVehicleColumnError(pubErr)) {
+        console.warn("syncVehicleCompletenessStatus is_public update failed:", pubErr.message);
+      }
     }
+
+    // Keep search index aligned with approval + active subscription visibility
+    await supabase
+      .from("search_index_jobs")
+      .insert({
+        vehicle_id: vehicleId,
+        operation: vehicle.status === "approved" && shouldBePublic ? "upsert" : "delete",
+        status: "pending",
+      })
+      .then(async () => {
+        await processSearchIndexJobs();
+      });
   }
 }
 
@@ -294,8 +295,11 @@ export async function createVehicle(formData: FormData): Promise<VehicleActionRe
         return { success: false, error: "Invalid branch or organization" };
       }
 
-      let vehicleStatus = "approved";
-      let isAiApproved = true;
+      // Newly created listings always default to "approved" (live-by-default).
+      // AI moderation is strictly advisory: it logs an admin fraud flag for review
+      // without ever auto-suspending a vendor's newly created vehicle.
+      const vehicleStatus = "approved";
+      let isAiFlagged = false;
       let aiReason = "";
       let aiSeverity = "medium";
 
@@ -310,64 +314,79 @@ export async function createVehicle(formData: FormData): Promise<VehicleActionRe
       });
 
       if (!moderation.isApproved) {
-        vehicleStatus = "suspended";
-        isAiApproved = false;
+        isAiFlagged = true;
         aiReason = moderation.reason;
         aiSeverity = moderation.flagSeverity || "medium";
       }
 
-      const { data: vehicle, error } = await supabase
+      const baseInsertPayload = {
+        organization_id: organizationId,
+        branch_id: branchId,
+        slug: uniqueSlug(`${data.make} ${data.model} ${data.year}`),
+        title: data.title,
+        make: data.make,
+        model: data.model,
+        year: data.year,
+        seats: data.seats,
+        fuel: data.fuel,
+        transmission: data.transmission,
+        category: data.category,
+        price_per_day_aud: data.pricePerDayAud,
+        offer_price_aud: data.offerPriceAud ?? null,
+        offer_label: data.offerLabel ?? null,
+        daily_distance_limit_km: data.dailyDistanceLimitKm,
+        extra_distance_fee_aud: data.extraDistanceFeeAud,
+        instant_book: data.instantBook,
+        vin: data.vin,
+        license_plate: data.licensePlate,
+        color: data.color,
+        hourly_rate_aud: data.hourlyRateAud,
+        weekly_rate_aud: data.weeklyRateAud,
+        monthly_rate_aud: data.monthlyRateAud,
+        weekend_rate_aud: data.weekendRateAud,
+        notes: data.notes,
+        free_delivery: data.freeDelivery ?? false,
+        free_cancellation: data.freeCancellation ?? false,
+        no_hidden_fees: data.noHiddenFees ?? false,
+        status: vehicleStatus,
+      };
+
+      let { data: vehicle, error } = await supabase
         .from("vehicles")
         .insert({
-          organization_id: organizationId,
-          branch_id: branchId,
-          slug: uniqueSlug(`${data.make} ${data.model} ${data.year}`),
-          title: data.title,
-          make: data.make,
-          model: data.model,
-          year: data.year,
-          seats: data.seats,
-          fuel: data.fuel,
-          transmission: data.transmission,
-          category: data.category,
-          price_per_day_aud: data.pricePerDayAud,
-          offer_price_aud: data.offerPriceAud ?? null,
-          offer_label: data.offerLabel ?? null,
-          daily_distance_limit_km: data.dailyDistanceLimitKm,
-          extra_distance_fee_aud: data.extraDistanceFeeAud,
-          instant_book: data.instantBook,
-          vin: data.vin,
-          license_plate: data.licensePlate,
-          color: data.color,
-          hourly_rate_aud: data.hourlyRateAud,
-          weekly_rate_aud: data.weeklyRateAud,
-          monthly_rate_aud: data.monthlyRateAud,
-          weekend_rate_aud: data.weekendRateAud,
-          notes: data.notes,
-          free_delivery: data.freeDelivery ?? false,
-          free_cancellation: data.freeCancellation ?? false,
-          no_hidden_fees: data.noHiddenFees ?? false,
-          status: vehicleStatus,
+          ...baseInsertPayload,
+          is_public: Boolean(limitInfo.hasActiveSubscription),
         })
         .select("id")
         .single();
 
-      if (error) {
-        if (error.message.includes("idx_vehicles_vin_org") || error.message.includes("vehicles_vin_organization_id_key")) {
-          return { success: false, error: "This VIN is already registered to another vehicle in your fleet." };
-        }
-        if (error.message.includes("idx_vehicles_plate_org") || error.message.includes("vehicles_license_plate_organization_id_key")) {
-          return { success: false, error: "This License Plate is already registered to another vehicle in your fleet." };
-        }
-        return { success: false, error: `Failed to create vehicle: ${error.message}` };
+      if (error && isMissingVehicleColumnError(error)) {
+        const retry = await supabase
+          .from("vehicles")
+          .insert(baseInsertPayload)
+          .select("id")
+          .single();
+        vehicle = retry.data;
+        error = retry.error;
       }
 
-      if (!isAiApproved) {
+      if (error || !vehicle) {
+        const errMsg = error?.message ?? "Unknown error";
+        if (errMsg.includes("idx_vehicles_vin_org") || errMsg.includes("vehicles_vin_organization_id_key")) {
+          return { success: false, error: "This VIN is already registered to another vehicle in your fleet." };
+        }
+        if (errMsg.includes("idx_vehicles_plate_org") || errMsg.includes("vehicles_license_plate_organization_id_key")) {
+          return { success: false, error: "This License Plate is already registered to another vehicle in your fleet." };
+        }
+        return { success: false, error: `Failed to create vehicle: ${errMsg}` };
+      }
+
+      if (isAiFlagged) {
         await supabase.from("fraud_flags").insert({
           resource_type: "vehicle",
           resource_id: vehicle.id,
           severity: aiSeverity,
-          reason: `AI Moderation Auto-Suspension: ${aiReason}`,
+          reason: `AI Advisory Review (listing kept live): ${aiReason}`,
           status: "open",
         }).then(({ error: e }) => { if (e) console.warn("fraud_flags insert failed:", e.message); });
       }
@@ -562,7 +581,9 @@ export async function updateVehicle(formData: FormData): Promise<VehicleActionRe
     let aiRejectionReason = "";
     let aiSeverity = "medium";
 
-    // Re-evaluate material changes with AI
+    // Advisory AI check on material changes: logs a fraud_flags notice for admin
+    // review without ever auto-suspending a vendor's listing or overriding an
+    // existing manual admin suspension.
     if (hasMaterialChanges) {
       const moderation = await evaluateVehicleListing({
         title: updateData.title as string ?? existingVehicle.title,
@@ -575,11 +596,8 @@ export async function updateVehicle(formData: FormData): Promise<VehicleActionRe
       });
 
       if (!moderation.isApproved) {
-        updateData.status = "suspended";
         aiRejectionReason = moderation.reason;
         aiSeverity = moderation.flagSeverity || "medium";
-      } else {
-        updateData.suspended_at = null;
       }
     }
 
@@ -595,21 +613,13 @@ export async function updateVehicle(formData: FormData): Promise<VehicleActionRe
       return { success: false, error: `Failed to update vehicle: ${error.message}` };
     }
 
-    // Create fraud flag for admin attention
+    // Create advisory fraud flag for admin attention (never auto-suspends)
     if (aiRejectionReason) {
       await supabase.from("fraud_flags").insert({
         resource_type: "vehicle",
         resource_id: vehicleId,
         severity: aiSeverity,
-        reason: `AI Moderation Auto-Suspension on Update: ${aiRejectionReason}`,
-        status: "open",
-      });
-    } else if (existingVehicle.status === "approved" && hasMaterialChanges && !isOrgApproved) {
-      await supabase.from("fraud_flags").insert({
-        resource_type: "vehicle",
-        resource_id: vehicleId,
-        severity: "low",
-        reason: `Vehicle reverted to pending after material update by pending vendor. Fields changed: ${Object.keys(updateData).filter(k => materialFields.includes(k)).join(", ")}`,
+        reason: `AI Advisory Review on Update (listing status unchanged): ${aiRejectionReason}`,
         status: "open",
       });
     }

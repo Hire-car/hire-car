@@ -116,7 +116,7 @@ export function AdminSubscriptionsClient({
       (v) =>
         v.name.toLowerCase().includes(q) ||
         v.billing_email.toLowerCase().includes(q) ||
-        v.abn.toLowerCase().includes(q) ||
+        (v.abn ?? "").toLowerCase().includes(q) ||
         v.branches.some(
           (b) =>
             b.name.toLowerCase().includes(q) ||

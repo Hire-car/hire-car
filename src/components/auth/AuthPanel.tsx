@@ -101,7 +101,8 @@ export function AuthPanel({
         <div className="flex justify-center">
           <BrandLogo
             priority
-            className="h-[48px] w-[180px] sm:h-[56px] sm:w-[220px]"
+            className="h-[38px] w-[130px] sm:h-[44px] sm:w-[152px]"
+            imageClassName="object-center mix-blend-multiply"
           />
         </div>
         <div>

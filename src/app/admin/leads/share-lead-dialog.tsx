@@ -100,7 +100,7 @@ export function ShareLeadDialog({
     return eligibleVendors.filter(
       (v) =>
         v.name.toLowerCase().includes(q) ||
-        v.abn.includes(q) ||
+        (v.abn ?? "").includes(q) ||
         (v.billingEmail?.toLowerCase().includes(q) ?? false) ||
         v.locations.some((l) => l.toLowerCase().includes(q)),
     );
@@ -286,7 +286,7 @@ export function ShareLeadDialog({
                             )}
                           </div>
                           <div className="mt-0.5 flex flex-wrap gap-x-3 gap-y-0.5 text-xs text-slate-500">
-                            <span>ABN {vendor.abn}</span>
+                            {vendor.abn && <span>ABN {vendor.abn}</span>}
                             {vendor.billingEmail && <span>{vendor.billingEmail}</span>}
                             {vendor.locations.length > 0 && (
                               <span className="truncate">
@@ -336,7 +336,7 @@ export function ShareLeadDialog({
                     >
                       <span className="font-semibold text-slate-900">{v.name}</span>
                       <span className="text-slate-500">
-                        {v.billingEmail || v.phone || `ABN ${v.abn}`}
+                        {v.billingEmail || v.phone || (v.abn ? `ABN ${v.abn}` : "No contact info")}
                       </span>
                     </li>
                   ))}

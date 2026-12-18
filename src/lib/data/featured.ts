@@ -30,6 +30,7 @@ type RawVehicleRow = {
   no_hidden_fees?: boolean | null;
   status?: string | null;
   is_deleted?: boolean | null;
+  is_public?: boolean | null;
   created_at?: string | null;
   branches: {
     name: string;
@@ -54,6 +55,7 @@ function passesTripleGate(row: RawVehicleRow | null | undefined): row is RawVehi
   if (!row || !row.id) return false;
   if (row.status && row.status !== "approved") return false;
   if (row.is_deleted === true) return false;
+  if (row.is_public === false) return false;
   if (row.branches?.status && row.branches.status !== "approved") return false;
   if (row.branches?.is_deleted === true) return false;
   if (row.organizations?.status && row.organizations.status !== "approved") return false;
@@ -71,6 +73,7 @@ function isSchemaColumnFallbackError(
       error.message?.includes("suburb") ||
         error.message?.includes("offer_price_aud") ||
         error.message?.includes("is_deleted") ||
+        error.message?.includes("is_public") ||
         error.message?.includes("no_hidden_fees") ||
         error.message?.includes("free_delivery") ||
         error.message?.includes("free_cancellation"),
@@ -85,7 +88,7 @@ function buildVehicleSelectClause(includeExtended: boolean): string {
   const vehicleCols = includeExtended
     ? `id, slug, title, make, model, year, seats, fuel, transmission, category,
        price_per_day_aud, offer_price_aud, weekly_rate_aud, monthly_rate_aud, daily_distance_limit_km,
-       extra_distance_fee_aud, instant_book, free_delivery, free_cancellation, no_hidden_fees, status, is_deleted, created_at`
+       extra_distance_fee_aud, instant_book, free_delivery, free_cancellation, no_hidden_fees, status, is_deleted, is_public, created_at`
     : `id, slug, title, make, model, year, seats, fuel, transmission, category,
        price_per_day_aud, weekly_rate_aud, monthly_rate_aud, daily_distance_limit_km,
        extra_distance_fee_aud, instant_book, status, created_at`;

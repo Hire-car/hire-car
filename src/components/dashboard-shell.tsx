@@ -503,7 +503,7 @@ export function DashboardShell({
             >
               <BrandLogo
                 priority
-                className="h-[44px] w-[140px] transition-transform duration-300 group-hover:scale-105 sm:h-[52px] sm:w-[180px]"
+                className="h-[30px] w-[104px] transition-transform duration-300 group-hover:scale-105 sm:h-[36px] sm:w-[124px]"
                 imageClassName="object-left mix-blend-multiply"
               />
               <span className="hidden rounded-full bg-orange-50 px-3 py-1 text-xs font-black uppercase tracking-wide text-orange-700 sm:block">
@@ -566,7 +566,7 @@ export function DashboardShell({
               <div className="flex items-center gap-3">
                 <BrandLogo
                   priority
-                  className="h-[38px] w-[120px]"
+                  className="h-[28px] w-[96px]"
                 />
                 <span className="sr-only">
                   {mode === "admin" ? "Admin Panel" : "Vendor Portal"}

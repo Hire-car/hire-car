@@ -15,7 +15,7 @@ export const getCachedVehicleDetails = unstable_cache(
         .from("vehicles")
         .select(`
           id, slug, title, notes, make, model, year, seats, fuel, transmission, category,
-          price_per_day_aud, weekly_rate_aud, offer_price_aud, offer_label, daily_distance_limit_km, extra_distance_fee_aud, instant_book, no_hidden_fees, status, is_deleted, organization_id, branch_id, views_count,
+          price_per_day_aud, weekly_rate_aud, offer_price_aud, offer_label, daily_distance_limit_km, extra_distance_fee_aud, instant_book, no_hidden_fees, status, is_deleted, is_public, organization_id, branch_id, views_count,
           organizations(id, name, slug, status, verified_at),
           branches(name, city, state, suburb, postcode, status, is_deleted, phone, whatsapp),
           vehicle_images(id, storage_path, alt_text, sort_order, approved),
@@ -50,6 +50,7 @@ export const getCachedVehicleDetails = unstable_cache(
         error.message.includes("suburb") ||
         error.message.includes("postcode") ||
         error.message.includes("is_deleted") ||
+        error.message.includes("is_public") ||
         error.message.includes("no_hidden_fees"))
     ) {
       const fallback = await runLegacy();
@@ -70,11 +71,13 @@ export const getCachedVehicleDetails = unstable_cache(
     // or soft-deleted (hides pending, suspended, rejected, archived, and soft-deleted branches/vendors from SEO pages)
     const vehicleRow = vehicle as unknown as {
       is_deleted?: boolean | null;
+      is_public?: boolean | null;
       organizations?: { status?: string } | null;
       branches?: { status?: string; is_deleted?: boolean | null } | null;
     };
     if (
       vehicleRow.is_deleted === true ||
+      vehicleRow.is_public === false ||
       vehicleRow.organizations?.status !== "approved" ||
       vehicleRow.branches?.status !== "approved" ||
       vehicleRow.branches?.is_deleted === true

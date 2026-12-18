@@ -40,7 +40,9 @@ async function BranchesContent() {
             </div>
             <div>
               <h2 className="text-lg font-bold text-slate-900">{organization.name}</h2>
-              <p className="text-sm text-slate-500">ABN {organization.abn}</p>
+              {organization.abn && (
+                <p className="text-sm text-slate-500">ABN {organization.abn}</p>
+              )}
             </div>
           </div>
           <span className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-semibold uppercase tracking-wider ${

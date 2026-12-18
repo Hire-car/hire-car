@@ -281,7 +281,7 @@ describe("Double-Submit Creation Guard & Pending UI", () => {
       fireEvent.change(screen.getByLabelText(/Billing Email/i), {
         target: { value: "ops@swifthire.com.au" },
       });
-      fireEvent.change(screen.getByLabelText(/ABN \(11 Digits\)/i), {
+      fireEvent.change(screen.getByLabelText(/ABN \(11 Digits/i), {
         target: { value: "51824753556" },
       });
       fireEvent.change(screen.getByLabelText(/Branch Name/i), {

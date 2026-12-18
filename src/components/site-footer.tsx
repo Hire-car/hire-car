@@ -106,8 +106,8 @@ export function SiteFooter() {
               className="inline-flex items-center rounded-md bg-white px-2 py-1 shadow-sm transition-opacity hover:opacity-95 w-fit"
             >
               <BrandLogo
-                className="h-[40px] w-[130px]"
-                imageClassName="rounded-sm"
+                className="h-[34px] w-[116px]"
+                imageClassName="rounded-sm object-center"
               />
             </Link>
             <p className="mt-6 max-w-xs text-sm leading-relaxed text-slate-400">

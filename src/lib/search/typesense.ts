@@ -387,6 +387,7 @@ async function fallbackDatabaseSearch(
       no_hidden_fees,
       status,
       is_deleted,
+      is_public,
       created_at,
       organizations!inner(id, name, slug, status, logo_url, verified_at),
       branches!inner(id, name, city, state, suburb, postcode, service_suburbs, status, is_deleted),
@@ -442,7 +443,8 @@ async function fallbackDatabaseSearch(
       error.message.includes("suburb") ||
       error.message.includes("service_suburbs") ||
       error.message.includes("postcode") ||
-      error.message.includes("is_deleted"))
+      error.message.includes("is_deleted") ||
+      error.message.includes("is_public"))
   ) {
     let legacyQ = supabase
       .from("vehicles")
@@ -466,8 +468,9 @@ async function fallbackDatabaseSearch(
 
   const rows = (data ?? []).filter((v) => {
     const vDeleted = (v as { is_deleted?: boolean | null }).is_deleted === true;
+    const vHidden = (v as { is_public?: boolean | null }).is_public === false;
     const bDeleted = (v.branches as unknown as { is_deleted?: boolean | null } | null)?.is_deleted === true;
-    return !vDeleted && !bDeleted;
+    return !vDeleted && !vHidden && !bDeleted;
   });
 
   // Aggregate approved-review ratings across eligible vehicles in one batch query
@@ -734,7 +737,7 @@ async function fetchIndexableVehicleById(
   const fullSelect = `
     id, slug, title, make, model, year, seats, fuel, transmission, category,
     price_per_day_aud, weekly_rate_aud, monthly_rate_aud, daily_distance_limit_km, extra_distance_fee_aud,
-    instant_book, free_delivery, free_cancellation, no_hidden_fees, status, is_deleted, organization_id,
+    instant_book, free_delivery, free_cancellation, no_hidden_fees, status, is_deleted, is_public, organization_id,
     organizations(name, slug, status, logo_url, verified_at),
     branches(name, city, state, suburb, postcode, service_suburbs, status, is_deleted),
     vehicle_features(feature)
@@ -762,7 +765,8 @@ async function fetchIndexableVehicleById(
       res.error.message.includes("suburb") ||
       res.error.message.includes("service_suburbs") ||
       res.error.message.includes("postcode") ||
-      res.error.message.includes("is_deleted"))
+      res.error.message.includes("is_deleted") ||
+      res.error.message.includes("is_public"))
   ) {
     res = (await supabase
       .from("vehicles")
@@ -814,6 +818,7 @@ export async function processSearchIndexJobs(limit = 50): Promise<{
         if (
           vehicle &&
           vehicle.is_deleted !== true &&
+          (vehicle as { is_public?: boolean | null }).is_public !== false &&
           vehicle.organizations?.status === "approved" &&
           vehicle.branches?.status === "approved" &&
           vehicle.branches?.is_deleted !== true
@@ -892,7 +897,7 @@ export async function syncAllApprovedVehiclesToIndex(): Promise<{
   const fullSelect = `
     id, slug, title, make, model, year, seats, fuel, transmission, category,
     price_per_day_aud, weekly_rate_aud, monthly_rate_aud, daily_distance_limit_km, extra_distance_fee_aud,
-    instant_book, free_delivery, free_cancellation, no_hidden_fees, status, is_deleted, organization_id,
+    instant_book, free_delivery, free_cancellation, no_hidden_fees, status, is_deleted, is_public, organization_id,
     organizations!inner(name, slug, status, logo_url, verified_at),
     branches!inner(name, city, state, suburb, postcode, service_suburbs, status, is_deleted),
     vehicle_images(storage_path, approved, sort_order),
@@ -923,7 +928,8 @@ export async function syncAllApprovedVehiclesToIndex(): Promise<{
       res.error.message.includes("suburb") ||
       res.error.message.includes("service_suburbs") ||
       res.error.message.includes("postcode") ||
-      res.error.message.includes("is_deleted"))
+      res.error.message.includes("is_deleted") ||
+      res.error.message.includes("is_public"))
   ) {
     res = (await supabase
       .from("vehicles")
@@ -945,9 +951,15 @@ export async function syncAllApprovedVehiclesToIndex(): Promise<{
 
   const eligibleRows = ((res.data ?? []) as unknown as Array<
     IndexableVehicleRow & {
+      is_public?: boolean | null;
       vehicle_images?: Array<{ storage_path: string; approved: boolean; sort_order: number }> | null;
     }
-  >).filter((row) => row.is_deleted !== true && row.branches?.is_deleted !== true);
+  >).filter(
+    (row) =>
+      row.is_deleted !== true &&
+      row.is_public !== false &&
+      row.branches?.is_deleted !== true,
+  );
 
   let upserted = 0;
   for (const row of eligibleRows) {

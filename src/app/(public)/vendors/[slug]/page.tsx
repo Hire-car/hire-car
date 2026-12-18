@@ -171,7 +171,7 @@ const getVendorVehicles = safeUnstableCache(
     const supabase = createAdminClient();
     const selectFull = `
       id, slug, title, make, model, year, seats, fuel, transmission, category,
-      price_per_day_aud, offer_price_aud, weekly_rate_aud, status, is_deleted, instant_book, no_hidden_fees,
+      price_per_day_aud, offer_price_aud, weekly_rate_aud, status, is_deleted, is_public, instant_book, no_hidden_fees,
       organizations!inner(name, slug, status),
       branches!inner(name, city, state, suburb, status, is_deleted),
       vehicle_images(storage_path, approved, sort_order)
@@ -199,7 +199,8 @@ const getVendorVehicles = safeUnstableCache(
       (error.code === "42703" ||
         error.code === "PGRST204" ||
         error.message.includes("suburb") ||
-        error.message.includes("is_deleted"))
+        error.message.includes("is_deleted") ||
+        error.message.includes("is_public"))
     ) {
       const fallback = await supabase
         .from("vehicles")
@@ -221,8 +222,9 @@ const getVendorVehicles = safeUnstableCache(
     return data
       .filter((v) => {
         const vDeleted = (v as { is_deleted?: boolean | null }).is_deleted === true;
+        const vHidden = (v as { is_public?: boolean | null }).is_public === false;
         const bDeleted = (v.branches as unknown as { is_deleted?: boolean | null } | null)?.is_deleted === true;
-        return !vDeleted && !bDeleted;
+        return !vDeleted && !vHidden && !bDeleted;
       })
       .map((v) => {
         const org = v.organizations as unknown as { name: string; slug: string };

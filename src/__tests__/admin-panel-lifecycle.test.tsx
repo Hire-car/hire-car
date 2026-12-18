@@ -942,7 +942,7 @@ describe("Superadmin Panel — Branch Lifecycle, Dynamic Plan Assignment, Vehicl
       fireEvent.change(getByLabelText("Billing Email *"), {
         target: { value: "admin@goldcoastdrive.com.au" },
       });
-      fireEvent.change(getByLabelText("ABN (11 Digits) *"), {
+      fireEvent.change(getByLabelText("ABN (11 Digits, Optional)"), {
         target: { value: "51 824 753 556" },
       });
       fireEvent.change(getByLabelText("Branch Name *"), {

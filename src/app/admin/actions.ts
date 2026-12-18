@@ -543,7 +543,7 @@ export async function transferBranchAction(formData: FormData) {
       .insert({
         name: payload.businessName,
         slug: orgSlug,
-        abn: payload.abn,
+        abn: payload.abn || null,
         billing_email: payload.email,
         website: payload.website || null,
         phone: payload.phone || null,

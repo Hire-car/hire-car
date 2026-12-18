@@ -468,7 +468,7 @@ describe("Trust Copy, Data-Driven No Hidden Fees Badge, Optional VIN & Auto-Appr
     expect(updated?.color).toBeNull();
   });
 
-  it("Change 4: keeps explicit AI fraud moderation suspension separate from missing VIN", async () => {
+  it("Change 4: keeps AI moderation advisory (logs fraud_flags without auto-suspending newly created vehicles)", async () => {
     mockState.aiModerationResult = {
       isApproved: false,
       confidence: 0.95,
@@ -482,7 +482,7 @@ describe("Trust Copy, Data-Driven No Hidden Fees Badge, Optional VIN & Auto-Appr
     expect(res.success).toBe(true);
     if (!res.success) return;
 
-    expect(mockState.vehicles.get(res.vehicleId)?.status).toBe("suspended");
+    expect(mockState.vehicles.get(res.vehicleId)?.status).toBe("approved");
     expect(mockState.fraudFlags.length).toBeGreaterThanOrEqual(1);
   });
 
