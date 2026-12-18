@@ -46,7 +46,7 @@ async function createVendorOnboardingRecords(
     .insert({
       name: input.businessName,
       slug: input.organizationSlug,
-      abn: input.abn,
+      abn: input.abn.trim() || null,
       billing_email: input.email,
       website: input.website || null,
       phone: input.phone,
@@ -183,7 +183,7 @@ export async function submitVendorOnboarding(formData: FormData): Promise<Onboar
       p_phone: payload.phone,
       p_business_name: payload.businessName,
       p_slug: organizationSlug,
-      p_abn: payload.abn,
+      p_abn: payload.abn || null,
       p_website: payload.website ?? "",
       p_address: payload.address,
       p_city: payload.city,

@@ -43,9 +43,23 @@ export const abnSchema = z
   .regex(/^\d{11}$/, "ABN must be 11 digits")
   .refine(isValidABN, "Invalid ABN checksum - please enter a valid Australian Business Number");
 
+export const optionalAbnSchema = z.preprocess(
+  (val) => {
+    if (val === null || val === undefined) return "";
+    return String(val).replace(/[\s-]+/g, "").trim();
+  },
+  z
+    .string()
+    .refine((val) => val === "" || /^\d{11}$/.test(val), "ABN must be 11 digits")
+    .refine(
+      (val) => val === "" || isValidABN(val),
+      "Invalid ABN checksum - please enter a valid Australian Business Number",
+    ),
+);
+
 export const onboardingSchema = z.object({
   businessName: z.string().trim().min(2).max(160),
-  abn: abnSchema,
+  abn: optionalAbnSchema,
   contactName: z.string().trim().min(2).max(120),
   phone: z.string().trim().min(8).max(30),
   city: z.string().trim().min(2).max(80),
@@ -157,7 +171,7 @@ export const transferBranchSchema = z.object({
   branchId: z.string().uuid(),
   email: z.string().trim().toLowerCase().email().max(160),
   businessName: z.string().trim().min(2).max(160),
-  abn: abnSchema,
+  abn: optionalAbnSchema,
   phone: z.string().trim().min(8).max(30).optional().or(z.literal("")),
   address: z.string().trim().min(6).max(240).optional().or(z.literal("")),
   website: z.string().url().optional().or(z.literal("")),

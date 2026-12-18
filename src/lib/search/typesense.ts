@@ -972,6 +972,7 @@ export async function syncAllApprovedVehiclesToIndex(): Promise<{
 
   const allApprovedRows = (res.data ?? []) as unknown as Array<
     IndexableVehicleRow & {
+      is_public?: boolean | null;
       vehicle_images?: Array<{ storage_path: string; approved: boolean; sort_order: number }> | null;
     }
   >;

@@ -1500,7 +1500,7 @@ export async function createVendorAndBranchAction(
           p_admin_user_id: auth.user.id,
           p_org_name: validOrg.name,
           p_org_slug: orgSlug,
-          p_org_abn: validOrg.abn,
+          p_org_abn: validOrg.abn || null,
           p_org_billing_email: validOrg.billingEmail,
           p_org_phone: validOrg.phone || null,
           p_org_status: validOrg.status,
@@ -1558,7 +1558,7 @@ export async function createVendorAndBranchAction(
     .insert({
       name: validOrg.name,
       slug: orgSlug,
-      abn: validOrg.abn,
+      abn: validOrg.abn || null,
       billing_email: validOrg.billingEmail,
       phone: validOrg.phone || null,
       address: validBranch.address,

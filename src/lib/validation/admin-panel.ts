@@ -105,9 +105,10 @@ export const createVendorOrgSchema = z.object({
     .email("Please enter a valid vendor email address"),
   abn: z
     .string()
-    .trim()
-    .transform((val) => val.replace(/[\s-]+/g, ""))
-    .refine((val) => /^\d{11}$/.test(val), {
+    .optional()
+    .default("")
+    .transform((val) => val.replace(/[\s-]+/g, "").trim())
+    .refine((val) => val === "" || /^\d{11}$/.test(val), {
       message: "ABN must be exactly 11 digits",
     }),
   phone: z.string().trim().max(40, "Phone number is too long").optional().default(""),

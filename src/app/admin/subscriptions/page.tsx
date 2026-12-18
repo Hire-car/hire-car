@@ -207,7 +207,7 @@ export default async function AdminSubscriptionsPage() {
     return {
       id: vendor.id,
       name: identity.vendorName,
-      abn: vendor.abn,
+      abn: vendor.abn ?? "",
       billing_email: vendor.billing_email ?? "",
       status: identity.vendorStatus === "unknown" ? vendor.status : identity.vendorStatus,
       branches: branches.map((b) => ({
