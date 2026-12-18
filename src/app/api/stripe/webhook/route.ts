@@ -8,6 +8,11 @@ import { enqueueFailedCancellation } from "@/lib/billing/cancellation-recovery";
 import { invalidateVendorMetrics } from "@/lib/data/vendor";
 import { invalidateAdminVendorAndBillingCaches } from "@/lib/admin/vendor-identity";
 import {
+  cancelStripeBranchSubscriptions,
+  isSubscriptionPeriodExpired,
+} from "@/lib/billing/subscription-visibility";
+import { syncOrganizationVehiclesPublicVisibility } from "@/lib/billing/sync-vehicle-visibility";
+import {
   approveOrganizationIfEligible,
   getInvoiceSubscriptionId,
   getSubscriptionPeriodFields,
@@ -303,6 +308,7 @@ async function processStripeEvent(
 
         if (isPaidSettled && isStripeSubActive) {
           await approveOrganizationIfEligible(supabase, organizationId);
+          await syncOrganizationVehiclesPublicVisibility(supabase, organizationId, true);
         }
 
         // 2. Only AFTER replacement subscription is confirmed, safely cancel superseded subscription in Stripe
@@ -359,6 +365,7 @@ async function processStripeEvent(
 
       if (isPaidSettled && isStripeSubActive) {
         await approveOrganizationIfEligible(supabase, organizationId);
+        await syncOrganizationVehiclesPublicVisibility(supabase, organizationId, true);
 
         await supabase.from("audit_logs").insert({
           action: "subscription_activated",
@@ -603,6 +610,7 @@ async function processStripeEvent(
         .eq("stripe_subscription_id", subscriptionId);
 
       await approveOrganizationIfEligible(supabase, organizationId);
+      await syncOrganizationVehiclesPublicVisibility(supabase, organizationId, true);
 
       await supabase.from("audit_logs").insert({
         action: "subscription_async_payment_succeeded",
@@ -694,6 +702,8 @@ async function processStripeEvent(
         .eq("organization_id", organizationId)
         .eq("stripe_subscription_id", subscriptionId);
 
+      await syncOrganizationVehiclesPublicVisibility(supabase, organizationId, false);
+
       await supabase.from("audit_logs").insert({
         action: "subscription_async_payment_failed",
         resource_type: "subscription",
@@ -726,7 +736,7 @@ async function processStripeEvent(
           console.warn(
             `[stripe-webhook] Skipping stale invoice event ${event.id} for subscription ${subscriptionId}`,
           );
-        } else if (subscription) {
+        } else if (subscription && (event.type !== "invoice.finalized" || invoice.status === "paid")) {
           const invoiceUpdate: Record<string, unknown> = {
             status: "active",
             current_period_end: new Date(invoice.period_end * 1000).toISOString(),
@@ -739,7 +749,7 @@ async function processStripeEvent(
             .from("subscriptions")
             .update(invoiceUpdate)
             .eq("stripe_subscription_id", subscriptionId);
-          invalidateAdminVendorAndBillingCaches(subscription.organization_id);
+          await syncOrganizationVehiclesPublicVisibility(supabase, subscription.organization_id, true);
         }
       }
 
@@ -786,7 +796,8 @@ async function processStripeEvent(
               updated_at: new Date().toISOString(),
             })
             .eq("stripe_subscription_id", subscriptionId);
-          invalidateAdminVendorAndBillingCaches(subscription.organization_id);
+          // Policy 1: Immediate auto-unpublish on payment failure (zero grace period; never delete vehicles)
+          await syncOrganizationVehiclesPublicVisibility(supabase, subscription.organization_id, false);
         }
       }
       break;
@@ -825,6 +836,13 @@ async function processStripeEvent(
             );
           }
           await approveOrganizationIfEligible(supabase, organizationId);
+          await syncOrganizationVehiclesPublicVisibility(
+            supabase,
+            organizationId,
+            !isSubscriptionPeriodExpired(periodFields.current_period_end),
+          );
+        } else {
+          await syncOrganizationVehiclesPublicVisibility(supabase, organizationId, false);
         }
       } else {
         const { data: currentSub } = await supabase
@@ -857,6 +875,19 @@ async function processStripeEvent(
               })
               .eq("stripe_subscription_id", subscriptionId);
 
+            if (currentSub?.organization_id) {
+              const authIsLive =
+                authStatus === "active" && !isSubscriptionPeriodExpired(authPeriods.current_period_end);
+              if (authStatus === "canceled") {
+                await cancelStripeBranchSubscriptions(supabase, currentSub.organization_id);
+              }
+              await syncOrganizationVehiclesPublicVisibility(
+                supabase,
+                currentSub.organization_id,
+                authIsLive,
+              );
+            }
+
             console.info(
               `[stripe-webhook] Synchronized subscription ${subscriptionId} with authoritative Stripe state.`,
             );
@@ -881,18 +912,21 @@ async function processStripeEvent(
           .maybeSingle();
 
         if (updatedSub) {
-          invalidateAdminVendorAndBillingCaches(updatedSub.organization_id);
           if (mappedStatus === "canceled") {
-            // Mark subscription canceled; do not grant active entitlement without payment
+            // Mark subscription canceled; NEVER grant active entitlement without payment
             await supabase
               .from("subscriptions")
               .update({
                 status: "canceled",
+                stripe_subscription_id: null,
                 cancel_at_period_end: false,
                 canceled_at: new Date().toISOString(),
                 updated_at: new Date().toISOString(),
               })
               .eq("stripe_subscription_id", subscriptionId);
+
+            await cancelStripeBranchSubscriptions(supabase, updatedSub.organization_id);
+            await syncOrganizationVehiclesPublicVisibility(supabase, updatedSub.organization_id, false);
 
             await supabase.from("audit_logs").insert({
               action: "subscription_canceled",
@@ -918,6 +952,15 @@ async function processStripeEvent(
                 .update({ status: "approved", suspended_at: null })
                 .eq("id", updatedSub.organization_id);
             }
+            const isPeriodLive = !isSubscriptionPeriodExpired(periodFields.current_period_end);
+            await syncOrganizationVehiclesPublicVisibility(
+              supabase,
+              updatedSub.organization_id,
+              isPeriodLive,
+            );
+          } else {
+            // past_due, unpaid, incomplete -> immediately unpublish listings (zero grace period)
+            await syncOrganizationVehiclesPublicVisibility(supabase, updatedSub.organization_id, false);
           }
         } else if (organizationId && planInfo) {
           // Fallback when subscription row not found by stripe_subscription_id (e.g. out-of-order customer.subscription.updated before created).
@@ -936,6 +979,16 @@ async function processStripeEvent(
 
           if (mappedStatus === "active") {
             await approveOrganizationIfEligible(supabase, organizationId);
+            await syncOrganizationVehiclesPublicVisibility(
+              supabase,
+              organizationId,
+              !isSubscriptionPeriodExpired(periodFields.current_period_end),
+            );
+          } else {
+            if (mappedStatus === "canceled") {
+              await cancelStripeBranchSubscriptions(supabase, organizationId);
+            }
+            await syncOrganizationVehiclesPublicVisibility(supabase, organizationId, false);
           }
         }
       }
@@ -1028,13 +1081,14 @@ async function processStripeEvent(
         break;
       }
 
+      await cancelStripeBranchSubscriptions(supabase, targetSub.organization_id);
+      await syncOrganizationVehiclesPublicVisibility(supabase, targetSub.organization_id, false);
       invalidateVendorMetrics(targetSub.organization_id);
       invalidateAdminVendorAndBillingCaches(targetSub.organization_id);
 
-      // Revert organization to Starter plan entitlement.
-      // Organization remains approved; existing inventory is preserved.
+      // Subscription is canceled; vehicles are unpublished (is_public = false) without deleting data.
       await supabase.from("audit_logs").insert({
-        action: "subscription_reverted_to_starter",
+        action: "subscription_canceled",
         resource_type: "subscription",
         resource_id: targetSub.organization_id,
         metadata: {

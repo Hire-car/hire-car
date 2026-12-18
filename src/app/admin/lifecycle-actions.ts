@@ -5,6 +5,7 @@ import { safeRevalidateTag } from "@/lib/cache/safe-cache";
 import { requireAdminRole, requireOwnerOrSuperAdmin } from "@/lib/security/auth";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { invalidateVendorMetrics } from "@/lib/data/vendor";
+import { syncOrganizationVehiclesPublicVisibility } from "@/lib/billing/sync-vehicle-visibility";
 import { invalidatePseoForVehicle } from "@/lib/seo/vehicle-invalidation";
 import {
   deleteVehicleDocument,
@@ -581,7 +582,7 @@ export async function assignBranchPlanAction(
     if (!rpcResult.error && rpcResult.data) {
       if (!stripeManagedOrg) {
         await syncOrgSubscriptionPeriodEnd(supabase, branch.organization_id, normalizedEndDate, now);
-        await restoreOrgVehiclesVisibilityIfColumnExists(supabase, branch.organization_id, now);
+        await syncOrganizationVehiclesPublicVisibility(supabase, branch.organization_id, true);
       }
       revalidatePlanPaths(branch.organization_id);
       return {
@@ -757,6 +758,9 @@ export async function assignBranchPlanAction(
     });
   }
 
+  if (!stripeManagedOrg) {
+    await syncOrganizationVehiclesPublicVisibility(supabase, branch.organization_id, true);
+  }
   revalidatePlanPaths(branch.organization_id);
 
   return {

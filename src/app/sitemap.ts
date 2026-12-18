@@ -2,6 +2,7 @@ import type { MetadataRoute } from "next";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { getAllPublishedArticleSlugs } from "@/lib/blog/queries";
 import { getIndexableSitemapUrls } from "@/lib/seo/discovery";
+import { getActiveSubscribedOrgIds } from "@/lib/billing/subscription-visibility";
 
 const PAGE_SIZE = 5000;
 const base = "https://www.hirecarmarketplace.com.au";
@@ -163,14 +164,38 @@ export default async function sitemap({ id }: { id: number }): Promise<MetadataR
     const start = vehicleChunkIndex * PAGE_SIZE;
     const end = start + PAGE_SIZE - 1;
 
-    const { data: vehicles } = await supabase
+    let vehiclesRes = await supabase
       .from("vehicles")
-      .select("slug, updated_at")
+      .select("slug, updated_at, organization_id, is_deleted, is_public")
       .eq("status", "approved")
       .order("updated_at", { ascending: false })
       .range(start, end);
 
-    if (vehicles) {
+    if (vehiclesRes.error) {
+      vehiclesRes = (await supabase
+        .from("vehicles")
+        .select("slug, updated_at, organization_id")
+        .eq("status", "approved")
+        .order("updated_at", { ascending: false })
+        .range(start, end)) as typeof vehiclesRes;
+    }
+
+    const rawVehicles = (vehiclesRes.data ?? []).filter((v) => {
+      const row = v as { is_deleted?: boolean | null; is_public?: boolean | null };
+      return row.is_deleted !== true && row.is_public !== false;
+    });
+    const orgIds = rawVehicles
+      .map((v) => (v as { organization_id?: string | null }).organization_id)
+      .filter((oid): oid is string => Boolean(oid));
+    const activeOrgIds = orgIds.length > 0 ? await getActiveSubscribedOrgIds(supabase, orgIds) : null;
+    const vehicles = activeOrgIds
+      ? rawVehicles.filter((v) => {
+          const oid = (v as { organization_id?: string | null }).organization_id;
+          return !oid || activeOrgIds.has(oid);
+        })
+      : rawVehicles;
+
+    if (vehicles.length > 0) {
       return vehicles.map((v) => ({
         url: `${base}/cars/${v.slug}`,
         lastModified: v.updated_at ? new Date(v.updated_at) : new Date(),

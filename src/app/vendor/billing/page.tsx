@@ -165,6 +165,25 @@ export default async function VendorBillingPage(props: {
         </div>
       )}
 
+      {!hasActivePlan &&
+        (effectivePlan.status === "expired" || effectivePlan.status === "canceled") && (
+          <div
+            role="alert"
+            data-testid="billing-expired-listings-banner"
+            className="rounded-2xl border border-red-200 bg-red-50 p-4 shadow-sm flex items-start gap-3"
+          >
+            <AlertTriangle className="h-5 w-5 text-red-600 shrink-0 mt-0.5" />
+            <div className="text-sm text-red-800">
+              <p className="font-semibold">
+                Your subscription has expired. Your listings are currently hidden. Renew to reactivate.
+              </p>
+              <p className="mt-1">
+                Select a plan below to restore your fleet to public search immediately — all vehicles and photos remain preserved.
+              </p>
+            </div>
+          </div>
+        )}
+
       {effectivePlan.status === "past_due" && effectivePlan.stripeCustomerId && (
         <div className="rounded-2xl border border-red-200 bg-red-50 p-4 shadow-sm flex items-start gap-3">
           <AlertTriangle className="h-5 w-5 text-red-600 shrink-0 mt-0.5" />
