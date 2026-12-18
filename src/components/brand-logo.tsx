@@ -6,22 +6,25 @@ type BrandLogoProps = {
   className?: string;
   imageClassName?: string;
   priority?: boolean;
+  sizes?: string;
 };
 
 export function BrandLogo({
-  className,
+  className = "h-[32px] w-[110px] md:h-[36px] md:w-[124px]",
   imageClassName,
   priority = false,
+  sizes = "(max-width: 640px) 140px, 220px",
 }: BrandLogoProps) {
   return (
-    <div className={cn("relative h-[40px] w-[160px] md:h-[44px] md:w-[176px] shrink-0", className)}>
+    <div className={cn("relative shrink-0", className)}>
       <Image
-        src="/LOGO.png"
+        src="/LOGO-mark.png"
         alt="HireCar Marketplace"
         fill
+        unoptimized
         loading={priority ? "eager" : "lazy"}
         fetchPriority={priority ? "high" : "auto"}
-        sizes="(max-width: 640px) 140px, 176px"
+        sizes={sizes}
         className={cn("object-contain object-left", imageClassName)}
       />
     </div>

@@ -44,16 +44,16 @@ export function TransferBranchDialog({ branchId, branchName }: TransferBranchDia
       
       const email = formData.get("email") as string;
       const businessName = formData.get("businessName") as string;
-      const rawAbn = formData.get("abn") as string;
-      const cleanAbn = rawAbn.replace(/\s/g, '');
+      const rawAbn = (formData.get("abn") as string | null) ?? "";
+      const cleanAbn = rawAbn.replace(/[\s-]+/g, "").trim();
       
-      if (!email || !businessName || !rawAbn) {
+      if (!email || !businessName) {
         toast.error("Please fill in all required fields.");
         setLoading(false);
         return;
       }
 
-      if (cleanAbn.length !== 11) {
+      if (cleanAbn && cleanAbn.length !== 11) {
         toast.error("ABN must be exactly 11 digits.");
         setLoading(false);
         return;
@@ -122,8 +122,8 @@ export function TransferBranchDialog({ branchId, branchName }: TransferBranchDia
             </div>
 
             <div className="space-y-2">
-              <Label htmlFor="abn">ABN (11 digits)</Label>
-              <Input id="abn" name="abn" placeholder="12345678901" required minLength={11} maxLength={11} />
+              <Label htmlFor="abn">ABN (Optional, 11 digits)</Label>
+              <Input id="abn" name="abn" placeholder="Optional - 12345678901" maxLength={14} />
             </div>
 
             <div className="grid grid-cols-2 gap-4">

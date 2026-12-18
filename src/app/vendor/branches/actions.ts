@@ -119,12 +119,28 @@ export async function createBranch(prevState: any, formData: FormData) {
     const branchLimit = getBranchLimit(planCode);
 
     if (branchLimit !== null) {
-      const { count } = await supabase
+      // Policy 4: Soft-deleted branches (status = 'deleted' or is_deleted = true) MUST NOT count toward branch limits
+      let countRes = await supabase
         .from("branches")
         .select("*", { count: "exact", head: true })
-        .eq("organization_id", payload.organizationId);
+        .eq("organization_id", payload.organizationId)
+        .neq("status", "deleted")
+        .neq("is_deleted", true);
 
-      if ((count ?? 0) >= branchLimit) {
+      if (
+        countRes.error &&
+        (countRes.error.code === "42703" ||
+          countRes.error.code === "PGRST204" ||
+          countRes.error.message?.includes("is_deleted"))
+      ) {
+        countRes = await supabase
+          .from("branches")
+          .select("*", { count: "exact", head: true })
+          .eq("organization_id", payload.organizationId)
+          .neq("status", "deleted");
+      }
+
+      if ((countRes.count ?? 0) >= branchLimit) {
         return { error: `Your ${planCode ?? "current"} plan allows up to ${branchLimit} branch(es). Please upgrade to add more.` };
       }
     }
@@ -449,7 +465,7 @@ export async function transferBranch(formData: FormData) {
       .insert({
         name: payload.businessName,
         slug: orgSlug,
-        abn: payload.abn,
+        abn: payload.abn || null,
         billing_email: payload.email,
         website: payload.website || null,
         phone: payload.phone || null,

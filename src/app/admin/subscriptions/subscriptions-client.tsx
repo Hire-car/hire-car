@@ -9,6 +9,8 @@ import {
   ChevronDown,
   ChevronRight,
   CreditCard,
+  Calendar,
+  X,
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -29,6 +31,33 @@ export interface SubscriptionBranchRow {
   state: string;
   status: string;
   planCode: string | null;
+  currentPeriodEnd?: string | null;
+}
+
+function toDateInputValue(iso: string | null | undefined): string {
+  if (!iso) return "";
+  const parsed = new Date(iso);
+  if (Number.isNaN(parsed.getTime())) return "";
+  return parsed.toISOString().slice(0, 10);
+}
+
+function formatExpiryLabel(iso: string | null | undefined): {
+  label: string;
+  isExpired: boolean;
+} {
+  if (!iso) {
+    return { label: "Active indefinitely", isExpired: false };
+  }
+  const parsed = new Date(iso);
+  if (Number.isNaN(parsed.getTime())) {
+    return { label: "Active indefinitely", isExpired: false };
+  }
+  const formatted = parsed.toLocaleDateString("en-AU", { timeZone: "UTC" });
+  const isExpired = parsed.getTime() <= Date.now();
+  return {
+    label: isExpired ? `Expired ${formatted}` : `Expires ${formatted}`,
+    isExpired,
+  };
 }
 
 export interface SubscriptionVendorRow {
@@ -109,6 +138,30 @@ export function AdminSubscriptionsClient({
     },
   );
 
+  const [selectedEndDateByBranch, setSelectedEndDateByBranch] = useState<Record<string, string>>(
+    () => {
+      const initial: Record<string, string> = {};
+      for (const v of vendors) {
+        for (const b of v.branches) {
+          initial[b.id] = toDateInputValue(b.currentPeriodEnd);
+        }
+      }
+      return initial;
+    },
+  );
+
+  const [currentPeriodEndByBranch, setCurrentPeriodEndByBranch] = useState<
+    Record<string, string | null>
+  >(() => {
+    const initial: Record<string, string | null> = {};
+    for (const v of vendors) {
+      for (const b of v.branches) {
+        initial[b.id] = b.currentPeriodEnd ?? null;
+      }
+    }
+    return initial;
+  });
+
   const filteredVendors = useMemo(() => {
     if (!search.trim()) return vendors;
     const q = search.toLowerCase();
@@ -116,7 +169,7 @@ export function AdminSubscriptionsClient({
       (v) =>
         v.name.toLowerCase().includes(q) ||
         v.billing_email.toLowerCase().includes(q) ||
-        v.abn.toLowerCase().includes(q) ||
+        (v.abn ?? "").toLowerCase().includes(q) ||
         v.branches.some(
           (b) =>
             b.name.toLowerCase().includes(q) ||
@@ -142,12 +195,29 @@ export function AdminSubscriptionsClient({
       return;
     }
 
+    const rawEndDate = selectedEndDateByBranch[branch.id]?.trim() || "";
+    const endDateArg = rawEndDate.length > 0 ? rawEndDate : null;
+
     setBusyBranchId(branch.id);
     try {
-      const res = await assignBranchPlanAction(branch.id, chosenPlan);
+      const res = await assignBranchPlanAction(branch.id, chosenPlan, endDateArg);
       if (res.success) {
         setSelectedPlanByBranch((prev) => ({ ...prev, [branch.id]: chosenPlan }));
         setCurrentPlanByBranch((prev) => ({ ...prev, [branch.id]: chosenPlan }));
+        const nextPeriodEnd =
+          res.data && "currentPeriodEnd" in res.data
+            ? (res.data.currentPeriodEnd ?? null)
+            : endDateArg
+              ? `${endDateArg}T23:59:59.999Z`
+              : null;
+        setCurrentPeriodEndByBranch((prev) => ({
+          ...prev,
+          [branch.id]: nextPeriodEnd,
+        }));
+        setSelectedEndDateByBranch((prev) => ({
+          ...prev,
+          [branch.id]: toDateInputValue(nextPeriodEnd),
+        }));
         toast.success(res.message);
         startTransition(() => router.refresh());
       } else {
@@ -263,6 +333,12 @@ export function AdminSubscriptionsClient({
                                 activePlanCode ??
                                 plans[0]?.code ??
                                 "";
+                              const activePeriodEnd =
+                                branch.id in currentPeriodEndByBranch
+                                  ? currentPeriodEndByBranch[branch.id]
+                                  : (branch.currentPeriodEnd ?? null);
+                              const expiryInfo = formatExpiryLabel(activePeriodEnd);
+                              const selectedEndDate = selectedEndDateByBranch[branch.id] ?? "";
                               const isBusy = busyBranchId === branch.id;
                               const isDeleted =
                                 branch.status === "deleted" || branch.status === "archived";
@@ -291,13 +367,25 @@ export function AdminSubscriptionsClient({
                                   </td>
                                   <td className="px-4 py-3">
                                     {activePlanName ? (
-                                      <Badge
-                                        variant="outline"
-                                        data-testid={`branch-current-plan-${branch.id}`}
-                                        className="font-semibold text-xs bg-slate-100 text-slate-800 border-slate-200"
-                                      >
-                                        {activePlanName}
-                                      </Badge>
+                                      <div className="space-y-1">
+                                        <Badge
+                                          variant="outline"
+                                          data-testid={`branch-current-plan-${branch.id}`}
+                                          className="font-semibold text-xs bg-slate-100 text-slate-800 border-slate-200"
+                                        >
+                                          {activePlanName}
+                                        </Badge>
+                                        <div
+                                          data-testid={`branch-plan-expiry-${branch.id}`}
+                                          className={`text-[11px] font-medium ${
+                                            expiryInfo.isExpired
+                                              ? "text-red-600"
+                                              : "text-muted-foreground"
+                                          }`}
+                                        >
+                                          {expiryInfo.label}
+                                        </div>
+                                      </div>
                                     ) : (
                                       <span
                                         data-testid={`branch-current-plan-${branch.id}`}
@@ -308,48 +396,100 @@ export function AdminSubscriptionsClient({
                                     )}
                                   </td>
                                   <td className="px-4 py-3">
-                                    <div className="flex items-center justify-end gap-2">
-                                      <Select
-                                        value={selectedPlanCode}
-                                        onValueChange={(val) => {
-                                          if (typeof val === "string") {
-                                            setSelectedPlanByBranch((prev) => ({
-                                              ...prev,
-                                              [branch.id]: val,
-                                            }));
-                                          }
-                                        }}
-                                        disabled={isBusy || isDeleted || plans.length === 0}
-                                      >
-                                        <SelectTrigger
-                                          aria-label={`Select plan for ${branch.name}`}
-                                          className="h-8 text-xs min-w-[140px]"
+                                    <div className="flex flex-col items-end gap-1.5">
+                                      <div className="flex flex-wrap items-center justify-end gap-2">
+                                        <Select
+                                          value={selectedPlanCode}
+                                          onValueChange={(val) => {
+                                            if (typeof val === "string") {
+                                              setSelectedPlanByBranch((prev) => ({
+                                                ...prev,
+                                                [branch.id]: val,
+                                              }));
+                                            }
+                                          }}
+                                          disabled={isBusy || isDeleted || plans.length === 0}
                                         >
-                                          <SelectValue placeholder="Select plan" />
-                                        </SelectTrigger>
-                                        <SelectContent>
-                                          {plans.map((plan) => (
-                                            <SelectItem key={plan.code} value={plan.code}>
-                                              {plan.name}
-                                              {plan.vehicleLimit != null
-                                                ? ` (${plan.vehicleLimit} cars)`
-                                                : " (Unlimited)"}
-                                            </SelectItem>
-                                          ))}
-                                        </SelectContent>
-                                      </Select>
-                                      <Button
-                                        type="button"
-                                        size="sm"
-                                        variant="outline"
-                                        disabled={isBusy || isDeleted || !selectedPlanCode}
-                                        onClick={() => handleAssign(branch)}
-                                        data-testid={`assign-plan-btn-${branch.id}`}
-                                        className="h-8 px-3 text-xs shrink-0"
-                                      >
-                                        <CreditCard className="h-3.5 w-3.5 mr-1" />
-                                        Assign
-                                      </Button>
+                                          <SelectTrigger
+                                            aria-label={`Select plan for ${branch.name}`}
+                                            className="h-8 text-xs min-w-[140px]"
+                                          >
+                                            <SelectValue placeholder="Select plan" />
+                                          </SelectTrigger>
+                                          <SelectContent>
+                                            {plans.map((plan) => (
+                                              <SelectItem key={plan.code} value={plan.code}>
+                                                {plan.name}
+                                                {plan.vehicleLimit != null
+                                                  ? ` (${plan.vehicleLimit} cars)`
+                                                  : " (Unlimited)"}
+                                              </SelectItem>
+                                            ))}
+                                          </SelectContent>
+                                        </Select>
+
+                                        <div className="flex items-center gap-1">
+                                          <label
+                                            htmlFor={`plan-expiry-date-${branch.id}`}
+                                            className="sr-only"
+                                          >
+                                            Plan Expiry Date (Optional)
+                                          </label>
+                                          <div className="relative flex items-center">
+                                            <Calendar className="pointer-events-none absolute left-2 h-3.5 w-3.5 text-muted-foreground" />
+                                            <input
+                                              id={`plan-expiry-date-${branch.id}`}
+                                              type="date"
+                                              aria-label={`Plan Expiry Date (Optional) for ${branch.name}`}
+                                              title="Plan Expiry Date (Optional) — Leave blank for lifetime access. Set a date to auto-expire the plan."
+                                              data-testid={`plan-expiry-input-${branch.id}`}
+                                              value={selectedEndDate}
+                                              disabled={isBusy || isDeleted}
+                                              onChange={(e) =>
+                                                setSelectedEndDateByBranch((prev) => ({
+                                                  ...prev,
+                                                  [branch.id]: e.target.value,
+                                                }))
+                                              }
+                                              className="h-8 rounded-lg border border-input bg-background pl-7 pr-2 text-xs text-foreground focus:outline-none focus:ring-2 focus:ring-primary/40 disabled:cursor-not-allowed disabled:opacity-50"
+                                            />
+                                          </div>
+                                          {selectedEndDate && !isDeleted && (
+                                            <button
+                                              type="button"
+                                              disabled={isBusy}
+                                              aria-label={`Clear expiry date for ${branch.name}`}
+                                              title="Clear expiry date (active indefinitely)"
+                                              data-testid={`clear-expiry-btn-${branch.id}`}
+                                              onClick={() =>
+                                                setSelectedEndDateByBranch((prev) => ({
+                                                  ...prev,
+                                                  [branch.id]: "",
+                                                }))
+                                              }
+                                              className="inline-flex h-8 w-7 items-center justify-center rounded-lg border border-input bg-background text-muted-foreground hover:bg-accent hover:text-foreground transition-colors"
+                                            >
+                                              <X className="h-3.5 w-3.5" />
+                                            </button>
+                                          )}
+                                        </div>
+
+                                        <Button
+                                          type="button"
+                                          size="sm"
+                                          variant="outline"
+                                          disabled={isBusy || isDeleted || !selectedPlanCode}
+                                          onClick={() => handleAssign(branch)}
+                                          data-testid={`assign-plan-btn-${branch.id}`}
+                                          className="h-8 px-3 text-xs shrink-0"
+                                        >
+                                          <CreditCard className="h-3.5 w-3.5 mr-1" />
+                                          Assign
+                                        </Button>
+                                      </div>
+                                      <p className="text-[11px] text-muted-foreground text-right">
+                                        Plan Expiry Date (Optional): Leave blank for lifetime access. Set a date to auto-expire the plan.
+                                      </p>
                                     </div>
                                   </td>
                                 </tr>

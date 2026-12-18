@@ -4,6 +4,7 @@ import { getAllPublishedArticleSlugs } from "@/lib/blog/queries";
 import { getIndexableSitemapUrls } from "@/lib/seo/discovery";
 import { SEO_BASE_URL } from "@/lib/seo/constants";
 import { isCrawlablePublicSitemapPath } from "@/lib/seo/indexing";
+import { getActiveSubscribedOrgIds } from "@/lib/billing/subscription-visibility";
 
 const PAGE_SIZE = 5000;
 const base = SEO_BASE_URL;
@@ -258,10 +259,10 @@ export default async function sitemap(props: {
     const start = vehicleChunkIndex * PAGE_SIZE;
     const end = start + PAGE_SIZE - 1;
 
-    const initialVehicles = await supabase
+    let vehiclesRes = await supabase
       .from("vehicles")
       .select(
-        "slug, updated_at, is_deleted, branches!inner(status, is_deleted), organizations!inner(status)",
+        "slug, updated_at, organization_id, is_deleted, is_public, branches!inner(status, is_deleted), organizations!inner(status)",
       )
       .eq("status", "approved")
       .neq("is_deleted", true)
@@ -271,33 +272,42 @@ export default async function sitemap(props: {
       .order("updated_at", { ascending: false })
       .range(start, end);
 
-    let vehicles = initialVehicles.data;
-    const error = initialVehicles.error;
-
-    if (
-      error &&
-      (error.code === "42703" ||
-        error.code === "PGRST204" ||
-        error.message.includes("is_deleted"))
-    ) {
-      const legacy = await supabase
+    if (vehiclesRes.error) {
+      vehiclesRes = (await supabase
         .from("vehicles")
-        .select("slug, updated_at")
+        .select("slug, updated_at, organization_id")
         .eq("status", "approved")
         .order("updated_at", { ascending: false })
-        .range(start, end);
-      vehicles = legacy.data as typeof vehicles;
+        .range(start, end)) as typeof vehiclesRes;
     }
 
-    if (vehicles) {
-      return vehicles
-        .filter((v) => v.slug && isCrawlablePublicSitemapPath(`/cars/${v.slug}`))
-        .map((v) => ({
-          url: `${base}/cars/${v.slug}`,
-          lastModified: v.updated_at ? new Date(v.updated_at) : STATIC_FALLBACK_DATE,
-          changeFrequency: "weekly" as const,
-          priority: 0.7,
-        }));
+    const rawVehicles = (vehiclesRes.data ?? []).filter((v) => {
+      const row = v as { slug?: string | null; is_deleted?: boolean | null; is_public?: boolean | null };
+      return (
+        Boolean(row.slug) &&
+        row.is_deleted !== true &&
+        row.is_public !== false &&
+        isCrawlablePublicSitemapPath(`/cars/${row.slug}`)
+      );
+    });
+    const orgIds = rawVehicles
+      .map((v) => (v as { organization_id?: string | null }).organization_id)
+      .filter((oid): oid is string => Boolean(oid));
+    const activeOrgIds = orgIds.length > 0 ? await getActiveSubscribedOrgIds(supabase, orgIds) : null;
+    const vehicles = activeOrgIds
+      ? rawVehicles.filter((v) => {
+          const oid = (v as { organization_id?: string | null }).organization_id;
+          return !oid || activeOrgIds.has(oid);
+        })
+      : rawVehicles;
+
+    if (vehicles.length > 0) {
+      return vehicles.map((v) => ({
+        url: `${base}/cars/${v.slug}`,
+        lastModified: v.updated_at ? new Date(v.updated_at) : STATIC_FALLBACK_DATE,
+        changeFrequency: "weekly" as const,
+        priority: 0.7,
+      }));
     }
   } catch {
     // graceful fallback

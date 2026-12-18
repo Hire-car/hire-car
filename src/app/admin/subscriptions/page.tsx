@@ -2,6 +2,7 @@ import { requireOwnerOrSuperAdmin } from "@/lib/security/auth";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { safeUnstableCache } from "@/lib/cache/safe-cache";
 import { resolveCanonicalVendorIdentity } from "@/lib/admin/vendor-identity";
+import { isAssignableAdminPlanCode } from "@/lib/validation/admin-panel";
 import {
   CreateVendorBranchModal,
   type PlanOption,
@@ -28,6 +29,7 @@ type RawBranch = {
 type RawSub = {
   plan_code?: string | null;
   status?: string | null;
+  current_period_end?: string | null;
 };
 
 type RawVendor = {
@@ -71,7 +73,7 @@ const getCachedSubscriptionsPageData = safeUnstableCache(
               `
               id, name, abn, billing_email, status, created_at,
               branches(id, name, city, state, status),
-              subscriptions(plan_code, status)
+              subscriptions(plan_code, status, current_period_end)
             `,
             )
             .order("created_at", { ascending: false })
@@ -82,11 +84,16 @@ const getCachedSubscriptionsPageData = safeUnstableCache(
         () =>
           supabase
             .from("plans")
-            .select("code, name, vehicle_limit")
+            .select("code, name, vehicle_limit, contact_sales")
             .order("vehicle_limit", { ascending: true, nullsFirst: false }),
         {
-          data: null as Array<{ code: string; name: string; vehicle_limit?: number | null }> | null,
-          error: null,
+          data: null as Array<{
+            code: string;
+            name: string;
+            vehicle_limit?: number | null;
+            contact_sales?: boolean | null;
+          }> | null,
+          error: { message: "plans query failed" } as { message: string } | null,
         },
       ),
       safeQuery(
@@ -102,27 +109,64 @@ const getCachedSubscriptionsPageData = safeUnstableCache(
       ),
     ]);
 
+    let rawPlans = plansRes.data ?? [];
+    if (plansRes.error || rawPlans.length === 0) {
+      const legacyPlansRes = await safeQuery(
+        () =>
+          supabase
+            .from("plans")
+            .select("code, name, vehicle_limit")
+            .order("vehicle_limit", { ascending: true, nullsFirst: false }),
+        {
+          data: [] as Array<{ code: string; name: string; vehicle_limit?: number | null }>,
+          error: null,
+        },
+      );
+      if (legacyPlansRes.data && legacyPlansRes.data.length > 0) {
+        rawPlans = legacyPlansRes.data;
+      }
+    }
+
     let rawVendors = (vendorsRes.data as unknown as RawVendor[]) ?? [];
     if (vendorsRes.error) {
       const fallbackVendors = await safeQuery(
         () =>
           supabase
             .from("organizations")
-            .select("id, name, abn, billing_email, status, created_at, branches(id, name, city, state, status)")
+            .select(
+              `
+              id, name, abn, billing_email, status, created_at,
+              branches(id, name, city, state, status),
+              subscriptions(plan_code, status)
+            `,
+            )
             .order("created_at", { ascending: false })
             .limit(200),
-        { data: [] as RawVendor[], error: null },
+        { data: null as RawVendor[] | null, error: { message: "fallback failed" } },
       );
-      rawVendors = (fallbackVendors.data as unknown as RawVendor[]) ?? [];
+      if (!fallbackVendors.error && fallbackVendors.data) {
+        rawVendors = fallbackVendors.data as unknown as RawVendor[];
+      } else {
+        const bareVendors = await safeQuery(
+          () =>
+            supabase
+              .from("organizations")
+              .select("id, name, abn, billing_email, status, created_at, branches(id, name, city, state, status)")
+              .order("created_at", { ascending: false })
+              .limit(200),
+          { data: [] as RawVendor[], error: null },
+        );
+        rawVendors = (bareVendors.data as unknown as RawVendor[]) ?? [];
+      }
     }
 
     return {
       rawVendors,
-      plans: plansRes.data ?? [],
+      plans: rawPlans,
       branchSubs: !branchSubsRes.error ? (branchSubsRes.data ?? []) : [],
     };
   },
-  ["admin-subscriptions-page-v1"],
+  ["admin-subscriptions-page-v2"],
   { revalidate: 60, tags: ["admin-subscriptions", "subscriptions", "branches", "admin-vendors", "vendors"] },
 );
 
@@ -131,11 +175,19 @@ export default async function AdminSubscriptionsPage() {
 
   const { rawVendors, plans: rawPlans, branchSubs } = await getCachedSubscriptionsPageData();
 
-  const plans: PlanOption[] = rawPlans.map((p) => ({
-    code: p.code,
-    name: p.name,
-    vehicleLimit: p.vehicle_limit ?? null,
-  }));
+  // Exclude legacy ghost / contact-sales plans (Business, Enterprise) dynamically from public.plans
+  const plans: PlanOption[] = rawPlans
+    .filter((p) =>
+      isAssignableAdminPlanCode(
+        p.code,
+        (p as { contact_sales?: boolean | null }).contact_sales,
+      ),
+    )
+    .map((p) => ({
+      code: p.code,
+      name: p.name,
+      vehicleLimit: p.vehicle_limit ?? null,
+    }));
 
   const branchPlanMap = new Map<string, string>();
   for (const bs of branchSubs) {
@@ -145,17 +197,17 @@ export default async function AdminSubscriptionsPage() {
   const vendors: SubscriptionVendorRow[] = rawVendors.map((vendor) => {
     const branches = toArray(vendor.branches);
     const orgSubs = toArray(vendor.subscriptions);
-    const activeOrgPlan =
-      orgSubs.find((s) => s.status === "active")?.plan_code ??
-      orgSubs[0]?.plan_code ??
-      null;
+    const primaryOrgSub =
+      orgSubs.find((s) => s.status === "active") ?? orgSubs[0] ?? null;
+    const activeOrgPlan = primaryOrgSub?.plan_code ?? null;
+    const orgPeriodEnd = primaryOrgSub?.current_period_end ?? null;
 
     const identity = resolveCanonicalVendorIdentity(vendor);
 
     return {
       id: vendor.id,
       name: identity.vendorName,
-      abn: vendor.abn,
+      abn: vendor.abn ?? "",
       billing_email: vendor.billing_email ?? "",
       status: identity.vendorStatus === "unknown" ? vendor.status : identity.vendorStatus,
       branches: branches.map((b) => ({
@@ -165,6 +217,7 @@ export default async function AdminSubscriptionsPage() {
         state: b.state ?? "",
         status: b.status ?? "pending",
         planCode: branchPlanMap.get(b.id) ?? activeOrgPlan,
+        currentPeriodEnd: orgPeriodEnd,
       })),
     };
   });

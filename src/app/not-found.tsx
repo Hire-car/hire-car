@@ -9,7 +9,7 @@ export default function NotFound() {
     <div className="flex min-h-screen flex-col items-center justify-center bg-background px-4 text-center">
       {/* Logo / Wordmark */}
       <Link href="/" className="mb-8">
-        <BrandLogo priority className="h-[48px] w-[180px] sm:h-[56px] sm:w-[220px]" />
+        <BrandLogo priority className="h-[38px] w-[130px] sm:h-[44px] sm:w-[152px]" imageClassName="object-center mix-blend-multiply" />
       </Link>
 
       {/* 404 Indicator */}

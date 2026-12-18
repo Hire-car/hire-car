@@ -177,6 +177,15 @@ vi.mock("@/lib/supabase/admin", () => {
         return reviewsTable;
       case "featured_placements":
         return featuredPlacementsTable;
+      case "subscriptions":
+        return organizationsTable.map((org) => ({
+          organization_id: org.id,
+          plan_code: "pro",
+          status: "active",
+          payment_source: "manual_offline",
+          stripe_subscription_id: null,
+          current_period_end: null,
+        }));
       default:
         return [];
     }
@@ -607,7 +616,7 @@ describe("Approved Vehicle Persistence Across Search Index, Completeness Sync & 
     expect(afterCycle.vehicles.some((v) => v.id === "veh-imageless-1")).toBe(true);
   });
 
-  it("still enforces legitimate AI spam/fraud suspension and keeps suspended/deleted cars out of search", async () => {
+  it("never auto-suspends newly created vehicles on advisory AI flags, logs fraud_flags, and still keeps manually suspended/deleted cars out of search", async () => {
     evaluateVehicleListingMock.mockResolvedValueOnce({
       isApproved: false,
       confidence: 0.98,
@@ -633,11 +642,15 @@ describe("Approved Vehicle Persistence Across Search Index, Completeness Sync & 
     expect(res.success).toBe(true);
     if (!res.success) return;
 
-    const spamVehicle = vehiclesTable.find((v) => v.id === res.vehicleId);
-    expect(spamVehicle?.status).toBe("suspended");
-    expect(typesenseDocs.has(res.vehicleId)).toBe(false);
+    // Live-by-default: newly created vehicle is approved (never auto-suspended)
+    const createdVehicle = vehiclesTable.find((v) => v.id === res.vehicleId);
+    expect(createdVehicle?.status).toBe("approved");
 
-    // Syncing again must NEVER auto-promote a suspended listing
+    // Manual admin suspension still works and keeps the listing out of search
+    createdVehicle!.status = "suspended";
+    typesenseDocs.delete(res.vehicleId);
+
+    // Syncing again must NEVER auto-promote a manually suspended listing
     await syncAllApprovedVehiclesToIndex();
     expect(vehiclesTable.find((v) => v.id === res.vehicleId)?.status).toBe("suspended");
     expect(typesenseDocs.has(res.vehicleId)).toBe(false);

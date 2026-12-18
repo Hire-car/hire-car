@@ -1,5 +1,6 @@
 import { createAdminClient } from "@/lib/supabase/admin";
 import { unstable_cache } from "next/cache";
+import { getActiveSubscribedOrgIds } from "@/lib/billing/subscription-visibility";
 import { categoryToSlug, type VehicleCategory } from "./categories";
 import { cityToSlug } from "./slugs";
 import {
@@ -12,7 +13,9 @@ import { getAllCuratedSuburbs } from "./suburbs";
 type VehicleRow = {
   category: string;
   updated_at?: string | null;
+  organization_id?: string | null;
   is_deleted?: boolean | null;
+  is_public?: boolean | null;
   branches: {
     city: string;
     state: string;
@@ -35,40 +38,39 @@ function maxIsoDate(a: string | null | undefined, b: string | null | undefined):
 const getCachedApprovedVehiclesWithBranches = unstable_cache(
   async (): Promise<VehicleRow[]> => {
     const supabase = createAdminClient();
-    let { data, error } = await supabase
+    let res = await supabase
       .from("vehicles")
       .select(
-        "category, updated_at, is_deleted, branches!inner(city, state, status, is_deleted), organizations!inner(status)",
+        "category, updated_at, organization_id, is_deleted, is_public, branches!inner(city, state, status, is_deleted), organizations!inner(status)",
       )
       .eq("status", "approved")
       .eq("branches.status", "approved")
       .eq("organizations.status", "approved");
 
-    if (
-      error &&
-      (error.code === "42703" ||
-        error.code === "PGRST204" ||
-        error.message.includes("is_deleted"))
-    ) {
-      const legacy = await supabase
+    if (res.error) {
+      res = (await supabase
         .from("vehicles")
-        .select("category, updated_at, branches!inner(city, state, status)")
+        .select("category, updated_at, organization_id, branches!inner(city, state, status)")
         .eq("status", "approved")
-        .eq("branches.status", "approved");
-      data = legacy.data as typeof data;
-      error = legacy.error;
+        .eq("branches.status", "approved")) as typeof res;
     }
 
-    const rows = (data ?? []) as unknown as VehicleRow[];
-    return rows.filter(
-      (r) =>
-        r.is_deleted !== true &&
-        r.branches?.is_deleted !== true &&
-        (!r.organizations?.status || r.organizations.status === "approved"),
+    const base = ((res.data ?? []) as unknown as VehicleRow[]).filter(
+      (v) =>
+        v.is_deleted !== true &&
+        v.is_public !== false &&
+        v.branches?.is_deleted !== true &&
+        (!v.organizations?.status || v.organizations.status === "approved"),
     );
+    const orgIds = base.map((v) => v.organization_id).filter((id): id is string => Boolean(id));
+    const activeOrgIds = orgIds.length > 0 ? await getActiveSubscribedOrgIds(supabase, orgIds) : null;
+
+    return activeOrgIds
+      ? base.filter((v) => !v.organization_id || activeOrgIds.has(v.organization_id))
+      : base;
   },
   ["approved-vehicles-branches-v2"],
-  { revalidate: 3600, tags: ["vehicles", "branches", "seo-discovery"] },
+  { revalidate: 3600, tags: ["vehicles", "branches", "seo-discovery", "public"] },
 );
 
 const getCachedBranchCounts = unstable_cache(

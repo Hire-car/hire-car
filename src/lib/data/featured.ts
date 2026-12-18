@@ -4,6 +4,7 @@ import { safeUnstableCache } from "@/lib/cache/safe-cache";
 import type { Vehicle } from "@/lib/types";
 import { resolveVehicleImage, type VehicleImageRecord } from "@/lib/image-utils";
 import { computeSuperHost } from "@/lib/vehicle-badges";
+import { getActiveSubscribedOrgIds } from "@/lib/billing/subscription-visibility";
 
 export const FEATURED_VEHICLES_LIMIT = 8;
 
@@ -30,6 +31,8 @@ type RawVehicleRow = {
   no_hidden_fees?: boolean | null;
   status?: string | null;
   is_deleted?: boolean | null;
+  is_public?: boolean | null;
+  organization_id?: string | null;
   created_at?: string | null;
   branches: {
     name: string;
@@ -54,6 +57,7 @@ function passesTripleGate(row: RawVehicleRow | null | undefined): row is RawVehi
   if (!row || !row.id) return false;
   if (row.status && row.status !== "approved") return false;
   if (row.is_deleted === true) return false;
+  if (row.is_public === false) return false;
   if (row.branches?.status && row.branches.status !== "approved") return false;
   if (row.branches?.is_deleted === true) return false;
   if (row.organizations?.status && row.organizations.status !== "approved") return false;
@@ -71,6 +75,7 @@ function isSchemaColumnFallbackError(
       error.message?.includes("suburb") ||
         error.message?.includes("offer_price_aud") ||
         error.message?.includes("is_deleted") ||
+        error.message?.includes("is_public") ||
         error.message?.includes("no_hidden_fees") ||
         error.message?.includes("free_delivery") ||
         error.message?.includes("free_cancellation"),
@@ -85,10 +90,10 @@ function buildVehicleSelectClause(includeExtended: boolean): string {
   const vehicleCols = includeExtended
     ? `id, slug, title, make, model, year, seats, fuel, transmission, category,
        price_per_day_aud, offer_price_aud, weekly_rate_aud, monthly_rate_aud, daily_distance_limit_km,
-       extra_distance_fee_aud, instant_book, free_delivery, free_cancellation, no_hidden_fees, status, is_deleted, created_at`
+       extra_distance_fee_aud, instant_book, free_delivery, free_cancellation, no_hidden_fees, status, is_deleted, is_public, organization_id, created_at`
     : `id, slug, title, make, model, year, seats, fuel, transmission, category,
        price_per_day_aud, weekly_rate_aud, monthly_rate_aud, daily_distance_limit_km,
-       extra_distance_fee_aud, instant_book, status, created_at`;
+       extra_distance_fee_aud, instant_book, status, organization_id, created_at`;
 
   return `
     ${vehicleCols},
@@ -217,7 +222,7 @@ export async function fetchHomepageFeaturedVehicles(
       if (city) {
         q = q.ilike("branches.city", city);
       }
-      return q.order("created_at", { ascending: false }).limit(limit * 2);
+      return q.order("created_at", { ascending: false }).limit(limit * 3);
     };
 
     let { data: backfillData, error: backfillError } = await runBackfillQuery(true);
@@ -236,7 +241,23 @@ export async function fetchHomepageFeaturedVehicles(
     }
   }
 
-  const allCandidateRows = [...featuredRows, ...backfillCandidates];
+  // Enforce strict subscription visibility: hide vehicles whose organization has no active unexpired subscription
+  const candidateOrgIds = [...featuredRows, ...backfillCandidates]
+    .map((v) => v.organization_id)
+    .filter((id): id is string => Boolean(id));
+  const activeOrgIds =
+    candidateOrgIds.length > 0
+      ? await getActiveSubscribedOrgIds(supabase, candidateOrgIds)
+      : null;
+
+  const liveFeaturedRows = activeOrgIds
+    ? featuredRows.filter((v) => !v.organization_id || activeOrgIds.has(v.organization_id))
+    : featuredRows;
+  backfillCandidates = activeOrgIds
+    ? backfillCandidates.filter((v) => !v.organization_id || activeOrgIds.has(v.organization_id))
+    : backfillCandidates;
+
+  const allCandidateRows = [...liveFeaturedRows, ...backfillCandidates];
   if (allCandidateRows.length === 0) {
     return [];
   }
@@ -277,8 +298,8 @@ export async function fetchHomepageFeaturedVehicles(
   }
 
   const orderedRows = [
-    ...featuredRows,
-    ...backfillCandidates.slice(0, Math.max(0, limit - featuredRows.length)),
+    ...liveFeaturedRows,
+    ...backfillCandidates.slice(0, Math.max(0, limit - liveFeaturedRows.length)),
   ].slice(0, limit);
 
   const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL ?? "";

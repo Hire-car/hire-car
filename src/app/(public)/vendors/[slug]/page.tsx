@@ -24,6 +24,7 @@ import { VendorDigitalCard } from "@/components/vendor/vendor-digital-card";
 import { ReviewCarousel } from "@/components/reviews/review-carousel";
 import { getPublishedReviews, type PublicReviewItem } from "@/lib/data/reviews";
 import { createAdminClient } from "@/lib/supabase/admin";
+import { getEffectiveVendorPlan } from "@/lib/billing/get-effective-plan";
 import type { Vehicle } from "@/lib/types";
 import {
   buildOrganizationSchema,
@@ -140,17 +141,12 @@ async function getVendorAndFleet(slug: string): Promise<{ vendor: VendorData; fl
 
   const supabase = createAdminClient();
 
-  // Fetch vehicle count, published reviews, and storefront fleet in parallel
-  const [{ count: vehicleCount }, publishedReviewsSummary, fleet] = await Promise.all([
-    supabase
-      .from("vehicles")
-      .select("id, branches!inner(status)", { count: "exact", head: true })
-      .eq("organization_id", org.id)
-      .eq("status", "approved")
-      .eq("branches.status", "approved"),
+  // Fetch published reviews and storefront fleet in parallel (fleet enforces active subscription visibility)
+  const [publishedReviewsSummary, fleet] = await Promise.all([
     getPublishedReviews({ organizationId: org.id, limit: 24 }),
     getVendorVehicles(org.id),
   ]);
+  const vehicleCount = fleet.length;
 
   const reviewCount = publishedReviewsSummary.count;
   const averageRating = publishedReviewsSummary.averageRating;
@@ -194,9 +190,14 @@ async function getVendorAndFleet(slug: string): Promise<{ vendor: VendorData; fl
 const getVendorVehicles = safeUnstableCache(
   async function getVendorVehicles(organizationId: string): Promise<Vehicle[]> {
     const supabase = createAdminClient();
+    // Policy 1 & 2: Hide vehicles on vendor storefront immediately when subscription is expired/canceled
+    const effectivePlan = await getEffectiveVendorPlan({ organizationId, supabase });
+    if (effectivePlan.requiresPayment || !effectivePlan.planCode) {
+      return [];
+    }
     const selectFull = `
       id, slug, title, make, model, year, seats, fuel, transmission, category,
-      price_per_day_aud, offer_price_aud, weekly_rate_aud, status, is_deleted, instant_book, no_hidden_fees,
+      price_per_day_aud, offer_price_aud, weekly_rate_aud, status, is_deleted, is_public, instant_book, no_hidden_fees,
       organizations!inner(name, slug, status),
       branches!inner(name, city, state, suburb, status, is_deleted),
       vehicle_images(storage_path, approved, sort_order)
@@ -224,7 +225,8 @@ const getVendorVehicles = safeUnstableCache(
       (error.code === "42703" ||
         error.code === "PGRST204" ||
         error.message.includes("suburb") ||
-        error.message.includes("is_deleted"))
+        error.message.includes("is_deleted") ||
+        error.message.includes("is_public"))
     ) {
       const fallback = await supabase
         .from("vehicles")
@@ -246,8 +248,9 @@ const getVendorVehicles = safeUnstableCache(
     return data
       .filter((v) => {
         const vDeleted = (v as { is_deleted?: boolean | null }).is_deleted === true;
+        const vHidden = (v as { is_public?: boolean | null }).is_public === false;
         const bDeleted = (v.branches as unknown as { is_deleted?: boolean | null } | null)?.is_deleted === true;
-        return !vDeleted && !bDeleted;
+        return !vDeleted && !vHidden && !bDeleted;
       })
       .map((v) => {
         const org = v.organizations as unknown as { name: string; slug: string };

@@ -4,6 +4,7 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import { safeUnstableCache } from "@/lib/cache/safe-cache";
 import { Badge } from "@/components/ui/badge";
 import { resolveCanonicalVendorIdentity } from "@/lib/admin/vendor-identity";
+import { fetchAdminVendorsPageData } from "@/lib/admin/vendors-query";
 import { AdminVendorsTable } from "./vendors-table";
 import { moderateVendor } from "../actions";
 
@@ -12,58 +13,35 @@ export const metadata = {
 };
 
 interface AdminVendorsPageProps {
-  searchParams: Promise<{ status?: string; page?: string }>;
+  searchParams: Promise<{ status?: string; page?: string; q?: string }>;
 }
 
 const getCachedVendorsPageData = safeUnstableCache(
-  async (statusFilter: string, page: number, pageSize: number) => {
+  async (statusFilter: string, page: number, pageSize: number, searchQuery: string) => {
     const supabase = createAdminClient();
-    const from = (page - 1) * pageSize;
-    const to = from + pageSize - 1;
-
-    // Fetch paged vendors and all 4 status counts in a single parallel batch
-    const [
-      { data: vendors, error },
-      { count: pendingCount },
-      { count: approvedCount },
-      { count: suspendedCount },
-      { count: rejectedCount },
-    ] = await Promise.all([
-      supabase
-        .from("organizations")
-        .select(
-          `
-          id, name, slug, abn, billing_email, phone, status, created_at, suspended_at,
-          branches(count),
-          organization_members(user_id, profiles(full_name))
-        `,
-        )
-        .eq("status", statusFilter)
-        .order("created_at", { ascending: false })
-        .range(from, to),
-      supabase.from("organizations").select("id", { count: "exact", head: true }).eq("status", "pending"),
-      supabase.from("organizations").select("id", { count: "exact", head: true }).eq("status", "approved"),
-      supabase.from("organizations").select("id", { count: "exact", head: true }).eq("status", "suspended"),
-      supabase.from("organizations").select("id", { count: "exact", head: true }).eq("status", "rejected"),
-    ]);
-
-    if (error) {
-      throw new Error(`Failed to fetch vendors: ${error.message}`);
-    }
-
-    return {
-      vendors: vendors ?? [],
-      counts: {
-        pending: pendingCount ?? 0,
-        approved: approvedCount ?? 0,
-        suspended: suspendedCount ?? 0,
-        rejected: rejectedCount ?? 0,
-      },
-    };
+    return fetchAdminVendorsPageData({
+      supabase,
+      statusFilter,
+      page,
+      pageSize,
+      searchQuery,
+    });
   },
-  ["admin-vendors-page-v1"],
+  ["admin-vendors-page-v2"],
   { revalidate: 60, tags: ["admin-vendors", "vendors"] },
 );
+
+function buildVendorsHref(params: { status: string; page?: number; q?: string }): string {
+  const sp = new URLSearchParams();
+  sp.set("status", params.status);
+  if (params.page && params.page > 1) {
+    sp.set("page", String(params.page));
+  }
+  if (params.q && params.q.trim()) {
+    sp.set("q", params.q.trim());
+  }
+  return `/admin/vendors?${sp.toString()}`;
+}
 
 export default async function AdminVendorsPage({ searchParams }: AdminVendorsPageProps) {
   const user = await requireAdminRole(["moderator", "super_admin"]);
@@ -74,20 +52,29 @@ export default async function AdminVendorsPage({ searchParams }: AdminVendorsPag
 
   const statusFilter = params.status || "pending";
   const page = Math.max(1, parseInt(params.page || "1", 10) || 1);
+  const searchQuery = (params.q ?? "").trim();
   const pageSize = 20;
 
-  const { vendors, counts } = await getCachedVendorsPageData(statusFilter, page, pageSize);
+  const { vendors, filteredTotal, counts } = await getCachedVendorsPageData(
+    statusFilter,
+    page,
+    pageSize,
+    searchQuery,
+  );
 
-  // Transform vendors for the DataTable
+  // Transform vendors for the DataTable using the shared canonical vendor identity helper
   const tableData = vendors.map((vendor) => {
     const branchesRaw = (vendor.branches as unknown as Array<{ count?: number; id?: string }>) ?? [];
     const branchCount =
       branchesRaw.length > 0 && typeof branchesRaw[0]?.count === "number"
         ? branchesRaw[0].count
         : branchesRaw.length;
-    const members = (vendor.organization_members as unknown as { user_id: string; profiles: { full_name: string } }[]) ?? [];
+    const members =
+      (vendor.organization_members as unknown as {
+        user_id: string;
+        profiles: { full_name: string };
+      }[]) ?? [];
     const owner = members[0]?.profiles?.full_name ?? "Unknown";
-
     const identity = resolveCanonicalVendorIdentity(vendor);
 
     return {
@@ -104,6 +91,13 @@ export default async function AdminVendorsPage({ searchParams }: AdminVendorsPag
       suspended_at: vendor.suspended_at as string | null,
     };
   });
+
+  const activeTabTotal = searchQuery
+    ? filteredTotal
+    : (counts[statusFilter as keyof typeof counts] ?? filteredTotal);
+  const totalPages = Math.max(1, Math.ceil(activeTabTotal / pageSize));
+  const rangeStart = tableData.length > 0 ? (page - 1) * pageSize + 1 : 0;
+  const rangeEnd = (page - 1) * pageSize + tableData.length;
 
   return (
     <div className="space-y-6">
@@ -124,7 +118,7 @@ export default async function AdminVendorsPage({ searchParams }: AdminVendorsPag
         ].map((tab) => (
           <Link
             key={tab.key}
-            href={`/admin/vendors?status=${tab.key}`}
+            href={buildVendorsHref({ status: tab.key, q: searchQuery })}
             className={`border-b-2 px-4 py-2 text-sm font-medium transition-colors shrink-0 flex items-center ${
               statusFilter === tab.key
                 ? "border-primary text-foreground"
@@ -148,46 +142,37 @@ export default async function AdminVendorsPage({ searchParams }: AdminVendorsPag
       <AdminVendorsTable
         data={tableData}
         statusFilter={statusFilter}
+        initialSearch={searchQuery}
         moderateVendor={moderateVendor}
         canManageListings={isSuperAdmin}
       />
-      
-      {/* Basic Pagination Controls */}
-      {(() => {
-        const activeTabTotal =
-          counts[statusFilter as keyof typeof counts] ?? tableData.length;
-        const totalPages = Math.max(1, Math.ceil(activeTabTotal / pageSize));
-        const rangeStart = tableData.length > 0 ? (page - 1) * pageSize + 1 : 0;
-        const rangeEnd = (page - 1) * pageSize + tableData.length;
 
-        return (
-          <div className="flex justify-between items-center py-4 text-sm text-muted-foreground">
-            <div>
-              {activeTabTotal > 0
-                ? `Showing ${rangeStart}–${rangeEnd} of ${activeTabTotal} ${statusFilter} vendors (Page ${page} of ${totalPages})`
-                : `Showing page ${page}`}
-            </div>
-            <div className="flex gap-2">
-              {page > 1 && (
-                <Link
-                  href={`/admin/vendors?status=${statusFilter}&page=${page - 1}`}
-                  className="px-4 py-2 border rounded hover:bg-accent transition-colors"
-                >
-                  Previous
-                </Link>
-              )}
-              {page < totalPages && (
-                <Link
-                  href={`/admin/vendors?status=${statusFilter}&page=${page + 1}`}
-                  className="px-4 py-2 border rounded hover:bg-accent transition-colors"
-                >
-                  Next
-                </Link>
-              )}
-            </div>
-          </div>
-        );
-      })()}
+      {/* Pagination Controls */}
+      <div className="flex justify-between items-center py-4 text-sm text-muted-foreground">
+        <div>
+          {activeTabTotal > 0
+            ? `Showing ${rangeStart}–${rangeEnd} of ${activeTabTotal}${searchQuery ? " matching" : ""} ${statusFilter} vendors (Page ${page} of ${totalPages})`
+            : `Showing 0 of 0${searchQuery ? " matching" : ""} ${statusFilter} vendors (Page 1 of 1)`}
+        </div>
+        <div className="flex gap-2">
+          {page > 1 && (
+            <Link
+              href={buildVendorsHref({ status: statusFilter, page: page - 1, q: searchQuery })}
+              className="px-4 py-2 border rounded hover:bg-accent transition-colors"
+            >
+              Previous
+            </Link>
+          )}
+          {page < totalPages && (
+            <Link
+              href={buildVendorsHref({ status: statusFilter, page: page + 1, q: searchQuery })}
+              className="px-4 py-2 border rounded hover:bg-accent transition-colors"
+            >
+              Next
+            </Link>
+          )}
+        </div>
+      </div>
     </div>
   );
 }

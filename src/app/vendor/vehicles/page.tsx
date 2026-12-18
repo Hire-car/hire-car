@@ -98,16 +98,30 @@ async function VehiclesContent({ searchParams }: VehiclesPageProps) {
           </div>
         </div>
 
-        {/* Plan Usage or Subscription Required Alert */}
+        {/* Plan Usage or Subscription Required / Expired Alert */}
         {!limitInfo.hasActiveSubscription ? (
-          <div className="mt-6 rounded-xl border border-amber-200 bg-amber-50 p-5">
+          <div
+            role="alert"
+            data-testid="vendor-vehicles-subscription-alert"
+            className={`mt-6 rounded-xl border p-5 ${
+              totalCount > 0
+                ? "border-red-200 bg-red-50"
+                : "border-amber-200 bg-amber-50"
+            }`}
+          >
             <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
               <div className="flex items-start gap-3">
-                <AlertCircle className="h-5 w-5 text-amber-600 shrink-0 mt-0.5" />
+                <AlertCircle className={`h-5 w-5 shrink-0 mt-0.5 ${totalCount > 0 ? "text-red-600" : "text-amber-600"}`} />
                 <div>
-                  <h3 className="text-sm font-bold text-amber-900">Subscription Required</h3>
-                  <p className="mt-1 text-sm text-amber-800">
-                    An active paid subscription is required to add and publish vehicles on the marketplace.
+                  <h3 className={`text-sm font-bold ${totalCount > 0 ? "text-red-900" : "text-amber-900"}`}>
+                    {totalCount > 0
+                      ? "Your subscription has expired. Your listings are currently hidden. Renew to reactivate."
+                      : "Subscription Required"}
+                  </h3>
+                  <p className={`mt-1 text-sm ${totalCount > 0 ? "text-red-800" : "text-amber-800"}`}>
+                    {totalCount > 0
+                      ? "Your vehicles and photographs are preserved safely and will automatically return to public search as soon as your subscription is renewed."
+                      : "An active paid subscription is required to add and publish vehicles on the marketplace."}
                   </p>
                 </div>
               </div>
@@ -115,7 +129,7 @@ async function VehiclesContent({ searchParams }: VehiclesPageProps) {
                 href="/vendor/billing"
                 className="inline-flex shrink-0 items-center justify-center rounded-xl bg-[#ea580c] px-5 py-2.5 text-sm font-bold text-white shadow-sm hover:bg-orange-600 transition-colors"
               >
-                Choose a Plan
+                {totalCount > 0 ? "Renew Subscription" : "Choose a Plan"}
               </Link>
             </div>
           </div>
@@ -235,6 +249,14 @@ async function VehiclesContent({ searchParams }: VehiclesPageProps) {
                           }`}>
                           {vehicle.status}
                         </span>
+                        {(!limitInfo.hasActiveSubscription || (vehicle as { is_public?: boolean | null }).is_public === false) && (
+                          <span
+                            data-testid="vehicle-hidden-subscription-badge"
+                            className="inline-flex items-center rounded-full border border-red-200 bg-red-50 px-2.5 py-0.5 text-xs font-semibold text-red-700"
+                          >
+                            Hidden (Subscription Inactive)
+                          </span>
+                        )}
                       </div>
 
                       {vehicle.status === "pending" && (

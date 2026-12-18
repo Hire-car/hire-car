@@ -5,9 +5,18 @@ import { render, screen, cleanup, fireEvent } from "@testing-library/react";
 import fs from "node:fs";
 import path from "node:path";
 
-const { mockRevalidatePath, mockRevalidateTag } = vi.hoisted(() => ({
+const { mockRevalidatePath, mockRevalidateTag, mockRouterReplace } = vi.hoisted(() => ({
   mockRevalidatePath: vi.fn(),
   mockRevalidateTag: vi.fn(),
+  mockRouterReplace: vi.fn(),
+}));
+
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({
+    replace: mockRouterReplace,
+    push: vi.fn(),
+    refresh: vi.fn(),
+  }),
 }));
 
 vi.mock("next/cache", () => ({
@@ -39,6 +48,14 @@ import {
 } from "@/lib/admin/vendor-identity";
 import { mapSubscriptionRowToBillingRow } from "@/app/admin/billing/page";
 import { AdminBillingTable, type BillingRow } from "@/app/admin/billing/billing-table";
+import {
+  fetchAdminVendorsPageData,
+  sanitizePostgrestSearchTerm,
+  buildVendorSearchOrFilter,
+} from "@/lib/admin/vendors-query";
+import { AdminVendorsTable } from "@/app/admin/vendors/vendors-table";
+import { GET as reconcileSubscriptionsGet } from "@/app/api/cron/reconcile-subscriptions/route";
+import type { NextRequest } from "next/server";
 
 afterEach(() => {
   cleanup();
@@ -231,5 +248,231 @@ describe("Admin Billing vs Vendor Moderation Consistency & Truthful Payment Stat
     expect(webhookHelpersSrc).toContain("invalidateAdminVendorAndBillingCaches");
     expect(webhookRouteSrc).toContain("current_period_start");
     expect(webhookRouteSrc).toContain("invalidateAdminVendorAndBillingCaches");
+  });
+
+  it("supports server-side vendor search before pagination across page-2 approved rows, suspended rows, owner names, and empty q", async () => {
+    const approvedFixtures = Array.from({ length: 25 }, (_, i) => ({
+      id: `10000000-0000-4000-8000-${String(i + 1).padStart(12, "0")}`,
+      name: i === 23 ? "Veloora PageTwo Hire Car" : `Approved Vendor ${i + 1}`,
+      slug: `approved-vendor-${i + 1}`,
+      abn: `100000000${String(i + 10).slice(-2)}`,
+      billing_email: i === 23 ? "pagetwo@veloora.test" : `vendor${i + 1}@hirecar.test`,
+      phone: "+61400000000",
+      status: "approved",
+      created_at: `2026-12-${String(25 - i).padStart(2, "0")}T00:00:00Z`,
+      suspended_at: null,
+      branches: [{ count: 1 }],
+      organization_members: [{ user_id: `u-${i}`, profiles: { full_name: `Owner ${i + 1}` } }],
+    }));
+    const suspendedFixtures = [
+      {
+        id: "60000000-0000-4000-8000-000000000006",
+        name: "Karthik Tours and Transport Pty ltd",
+        slug: "karthik-tours",
+        abn: "41123456789",
+        billing_email: "karthik@hirecar.test",
+        phone: "+61400000006",
+        status: "suspended",
+        created_at: "2026-12-17T09:00:00Z",
+        suspended_at: "2026-12-17T09:30:00Z",
+        branches: [{ count: 1 }],
+        organization_members: [{ user_id: "u-karthik", profiles: { full_name: "Karthik Nair" } }],
+      },
+    ];
+    const allOrgs = [...approvedFixtures, ...suspendedFixtures];
+
+    let capturedOrFilter: string | null = null;
+
+    const createMockSupabase = () => ({
+      from: (table: string) => {
+        if (table === "profiles") {
+          return {
+            select: () => ({
+              ilike: (_col: string, pattern: string) => ({
+                limit: async () => {
+                  const needle = pattern.replace(/%/g, "").toLowerCase();
+                  if ("karthik nair".includes(needle)) {
+                    return { data: [{ id: "u-karthik" }], error: null };
+                  }
+                  return { data: [], error: null };
+                },
+              }),
+            }),
+          };
+        }
+        if (table === "organization_members") {
+          return {
+            select: () => ({
+              in: (_col: string, userIds: string[]) => ({
+                limit: async () => ({
+                  data: userIds.includes("u-karthik")
+                    ? [{ organization_id: "60000000-0000-4000-8000-000000000006" }]
+                    : [],
+                  error: null,
+                }),
+              }),
+            }),
+          };
+        }
+
+        // organizations table
+        return {
+          select: (_cols: string, opts?: { count?: string; head?: boolean }) => {
+            let statusVal = "";
+            let orClause: string | null = null;
+            const applyFilters = () => {
+              let rows = allOrgs.filter((o) => o.status === statusVal);
+              if (orClause) {
+                const nameMatch = orClause.match(/name\.ilike\.%([^%]+)%/i);
+                const needle = (nameMatch?.[1] ?? "").toLowerCase();
+                const inMatch = orClause.match(/id\.in\.\(([^)]+)\)/);
+                const matchedIds = inMatch ? inMatch[1].split(",") : [];
+                rows = rows.filter(
+                  (o) =>
+                    o.name.toLowerCase().includes(needle) ||
+                    o.abn.toLowerCase().includes(needle) ||
+                    o.billing_email.toLowerCase().includes(needle) ||
+                    matchedIds.includes(o.id),
+                );
+              }
+              return rows;
+            };
+
+            const builder = {
+              eq: (_col: string, val: string) => {
+                statusVal = val;
+                if (opts?.head) {
+                  return Promise.resolve({ count: applyFilters().length, error: null });
+                }
+                return builder;
+              },
+              or: (clause: string) => {
+                orClause = clause;
+                capturedOrFilter = clause;
+                return builder;
+              },
+              order: () => builder,
+              range: (from: number, to: number) => {
+                const matched = applyFilters();
+                return Promise.resolve({
+                  data: matched.slice(from, to + 1),
+                  count: matched.length,
+                  error: null,
+                });
+              },
+            };
+            return builder;
+          },
+        };
+      },
+    });
+
+    // 1. Empty q returns unfiltered page 1 (20 of 25 approved) without applying .or()
+    capturedOrFilter = null;
+    const unfiltered = await fetchAdminVendorsPageData({
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      supabase: createMockSupabase() as any,
+      statusFilter: "approved",
+      page: 1,
+      pageSize: 20,
+      searchQuery: "",
+    });
+    expect(capturedOrFilter).toBeNull();
+    expect(unfiltered.vendors).toHaveLength(20);
+    expect(unfiltered.filteredTotal).toBe(25);
+    expect(unfiltered.counts.approved).toBe(25);
+    expect(unfiltered.vendors.some((v) => v.name === "Veloora PageTwo Hire Car")).toBe(false);
+
+    // 2. Searching a vendor that lives ONLY on page 2 returns it on page 1 BEFORE pagination
+    const page2Hit = await fetchAdminVendorsPageData({
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      supabase: createMockSupabase() as any,
+      statusFilter: "approved",
+      page: 1,
+      pageSize: 20,
+      searchQuery: "veloora pagetwo",
+    });
+    expect(page2Hit.vendors).toHaveLength(1);
+    expect(page2Hit.vendors[0].name).toBe("Veloora PageTwo Hire Car");
+    expect(page2Hit.filteredTotal).toBe(1);
+    expect(page2Hit.counts.approved).toBe(25);
+
+    // 3. Searching across Suspended returns Karthik (and owner match works too)
+    const suspendedHit = await fetchAdminVendorsPageData({
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      supabase: createMockSupabase() as any,
+      statusFilter: "suspended",
+      page: 1,
+      pageSize: 20,
+      searchQuery: "Karthik Nair",
+    });
+    expect(suspendedHit.vendors).toHaveLength(1);
+    expect(suspendedHit.vendors[0].name).toBe("Karthik Tours and Transport Pty ltd");
+    expect(capturedOrFilter).toContain("id.in.(60000000-0000-4000-8000-000000000006)");
+
+    // Sanitizer strips PostgREST filter syntax characters cleanly
+    expect(sanitizePostgrestSearchTerm("Karthik, (test)*")).toBe("Karthik test");
+    expect(buildVendorSearchOrFilter("Veloora", [])).toBe(
+      "name.ilike.%Veloora%,abn.ilike.%Veloora%,billing_email.ilike.%Veloora%",
+    );
+
+    // AdminVendorsTable syncs search form submission to URL params (status + q)
+    render(
+      <AdminVendorsTable
+        data={[]}
+        statusFilter="approved"
+        initialSearch=""
+        moderateVendor={vi.fn()}
+      />,
+    );
+    const input = screen.getByPlaceholderText(
+      "Search vendors by name, ABN, email, or owner...",
+    );
+    fireEvent.change(input, { target: { value: "Veloora" } });
+    fireEvent.submit(input.closest("form")!);
+    expect(mockRouterReplace).toHaveBeenCalledWith(
+      "/admin/vendors?status=approved&q=Veloora",
+      { scroll: false },
+    );
+  });
+
+  it("schedules /api/cron/reconcile-subscriptions in vercel.json and fails closed with 401 without CRON_SECRET", async () => {
+    const vercelJson = JSON.parse(
+      fs.readFileSync(path.join(process.cwd(), "vercel.json"), "utf8"),
+    ) as { crons: Array<{ path: string; schedule: string }> };
+
+    expect(vercelJson.crons).toEqual(
+      expect.arrayContaining([
+        { path: "/api/cron/daily-blog", schedule: "0 18 * * *" },
+        { path: "/api/cron/warm-cache", schedule: "0 0 * * *" },
+        { path: "/api/cron/reconcile-subscriptions", schedule: "0 2 * * *" },
+      ]),
+    );
+
+    const originalCronSecret = process.env.CRON_SECRET;
+    try {
+      // Unset CRON_SECRET must fail closed with 401
+      delete process.env.CRON_SECRET;
+      const reqNoSecret = new Request("http://localhost:3005/api/cron/reconcile-subscriptions") as unknown as NextRequest;
+      const resUnset = await reconcileSubscriptionsGet(reqNoSecret);
+      expect(resUnset.status).toBe(401);
+
+      // Missing or wrong Authorization header with CRON_SECRET set must return 401
+      process.env.CRON_SECRET = "test-cron-secret-value";
+      const resMissingAuth = await reconcileSubscriptionsGet(reqNoSecret);
+      expect(resMissingAuth.status).toBe(401);
+
+      const reqWrongAuth = new Request("http://localhost:3005/api/cron/reconcile-subscriptions", {
+        headers: { authorization: "Bearer wrong-secret" },
+      }) as unknown as NextRequest;
+      const resWrong = await reconcileSubscriptionsGet(reqWrongAuth);
+      expect(resWrong.status).toBe(401);
+    } finally {
+      if (originalCronSecret === undefined) {
+        delete process.env.CRON_SECRET;
+      } else {
+        process.env.CRON_SECRET = originalCronSecret;
+      }
+    }
   });
 });

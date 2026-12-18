@@ -114,12 +114,15 @@ export function BranchForm({
   branch,
   onSuccess,
   showHeader = false,
+  disabledReason = null,
 }: {
   organizationId: string;
   branch?: BranchData;
   onSuccess?: () => void;
   showHeader?: boolean;
+  disabledReason?: string | null;
 }) {
+  const isCreationBlocked = !branch && Boolean(disabledReason);
   const router = useRouter();
   const actionToUse = branch ? updateBranch : createBranch;
   const submitInFlightRef = useRef(false);
@@ -535,6 +538,11 @@ export function BranchForm({
     .join(", ");
 
   const handleFormSubmit = (e: React.FormEvent<HTMLFormElement>) => {
+    if (isCreationBlocked) {
+      e.preventDefault();
+      setClientError(disabledReason || "Adding a branch is currently unavailable.");
+      return;
+    }
     if (submitInFlightRef.current || isPending) {
       e.preventDefault();
       return;
@@ -1073,10 +1081,21 @@ export function BranchForm({
               </div>
 
               {/* Submit / Cancel Buttons */}
+              {isCreationBlocked && disabledReason && (
+                <div
+                  role="alert"
+                  data-testid="branch-creation-blocked-notice"
+                  className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs font-medium text-amber-800 flex items-center gap-2"
+                >
+                  <AlertCircle className="h-4 w-4 shrink-0 text-amber-600" />
+                  <span>{disabledReason}</span>
+                </div>
+              )}
               <div className="pt-2 flex flex-wrap items-center gap-3">
                 <button
                   type="submit"
-                  disabled={isPending}
+                  disabled={isPending || isCreationBlocked}
+                  title={isCreationBlocked ? (disabledReason ?? undefined) : undefined}
                   className="inline-flex items-center justify-center gap-2 rounded-xl bg-[#ea580c] hover:bg-[#d94e07] px-6 py-3 text-sm font-bold text-white shadow-sm transition-colors w-full sm:w-auto disabled:opacity-50 disabled:cursor-not-allowed"
                 >
                   {isPending ? (

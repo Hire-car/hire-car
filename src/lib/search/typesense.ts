@@ -1,6 +1,7 @@
 import Typesense from "typesense";
 import { optionalEnv } from "@/lib/config";
 import { createAdminClient } from "@/lib/supabase/admin";
+import { getActiveSubscribedOrgIds } from "@/lib/billing/subscription-visibility";
 import type { Vehicle } from "@/lib/types";
 import { buildStorageUrl, normalizeVehicleImageUrl, resolveVehicleImage, sortVehicleImages } from "@/lib/image-utils";
 import type { VehicleImageRecord } from "@/lib/image-utils";
@@ -387,6 +388,7 @@ async function fallbackDatabaseSearch(
       no_hidden_fees,
       status,
       is_deleted,
+      is_public,
       created_at,
       organizations!inner(id, name, slug, status, logo_url, verified_at),
       branches!inner(id, name, city, state, suburb, postcode, service_suburbs, status, is_deleted),
@@ -442,7 +444,8 @@ async function fallbackDatabaseSearch(
       error.message.includes("suburb") ||
       error.message.includes("service_suburbs") ||
       error.message.includes("postcode") ||
-      error.message.includes("is_deleted"))
+      error.message.includes("is_deleted") ||
+      error.message.includes("is_public"))
   ) {
     let legacyQ = supabase
       .from("vehicles")
@@ -464,11 +467,25 @@ async function fallbackDatabaseSearch(
     return { vehicles: [], total: 0, page, facetCounts: {} };
   }
 
-  const rows = (data ?? []).filter((v) => {
+  const baseRows = (data ?? []).filter((v) => {
     const vDeleted = (v as { is_deleted?: boolean | null }).is_deleted === true;
+    const vHidden = (v as { is_public?: boolean | null }).is_public === false;
     const bDeleted = (v.branches as unknown as { is_deleted?: boolean | null } | null)?.is_deleted === true;
-    return !vDeleted && !bDeleted;
+    return !vDeleted && !vHidden && !bDeleted;
   });
+
+  // Policy 1 & 2: Strict subscription visibility — hide vehicles belonging to unsubscribed/expired/canceled orgs
+  const searchOrgIds = baseRows
+    .map((v) => (v.organizations as unknown as { id?: string | null } | null)?.id)
+    .filter((id): id is string => Boolean(id));
+  const activeOrgIds =
+    searchOrgIds.length > 0 ? await getActiveSubscribedOrgIds(supabase, searchOrgIds) : null;
+  const rows = activeOrgIds
+    ? baseRows.filter((v) => {
+        const oid = (v.organizations as unknown as { id?: string | null } | null)?.id;
+        return !oid || activeOrgIds.has(oid);
+      })
+    : baseRows;
 
   // Aggregate approved-review ratings across eligible vehicles in one batch query
   const ratingInfo: Record<string, { avg: number; count: number }> = {};
@@ -632,6 +649,7 @@ type IndexableVehicleRow = {
   no_hidden_fees?: boolean | null;
   status: string;
   is_deleted?: boolean | null;
+  is_public?: boolean | null;
   organization_id: string;
   organizations?: {
     name: string;
@@ -734,7 +752,7 @@ async function fetchIndexableVehicleById(
   const fullSelect = `
     id, slug, title, make, model, year, seats, fuel, transmission, category,
     price_per_day_aud, weekly_rate_aud, monthly_rate_aud, daily_distance_limit_km, extra_distance_fee_aud,
-    instant_book, free_delivery, free_cancellation, no_hidden_fees, status, is_deleted, organization_id,
+    instant_book, free_delivery, free_cancellation, no_hidden_fees, status, is_deleted, is_public, organization_id,
     organizations(name, slug, status, logo_url, verified_at),
     branches(name, city, state, suburb, postcode, service_suburbs, status, is_deleted),
     vehicle_features(feature)
@@ -762,7 +780,8 @@ async function fetchIndexableVehicleById(
       res.error.message.includes("suburb") ||
       res.error.message.includes("service_suburbs") ||
       res.error.message.includes("postcode") ||
-      res.error.message.includes("is_deleted"))
+      res.error.message.includes("is_deleted") ||
+      res.error.message.includes("is_public"))
   ) {
     res = (await supabase
       .from("vehicles")
@@ -810,10 +829,17 @@ export async function processSearchIndexJobs(limit = 50): Promise<{
         }
       } else if (job.operation === "upsert") {
         const vehicle = await fetchIndexableVehicleById(supabase, job.vehicle_id);
+        const activeOrgIds = vehicle?.organization_id
+          ? await getActiveSubscribedOrgIds(supabase, [vehicle.organization_id])
+          : null;
+        const orgHasActiveSubscription =
+          !activeOrgIds || !vehicle?.organization_id || activeOrgIds.has(vehicle.organization_id);
 
         if (
           vehicle &&
           vehicle.is_deleted !== true &&
+          vehicle.is_public !== false &&
+          orgHasActiveSubscription &&
           vehicle.organizations?.status === "approved" &&
           vehicle.branches?.status === "approved" &&
           vehicle.branches?.is_deleted !== true
@@ -892,7 +918,7 @@ export async function syncAllApprovedVehiclesToIndex(): Promise<{
   const fullSelect = `
     id, slug, title, make, model, year, seats, fuel, transmission, category,
     price_per_day_aud, weekly_rate_aud, monthly_rate_aud, daily_distance_limit_km, extra_distance_fee_aud,
-    instant_book, free_delivery, free_cancellation, no_hidden_fees, status, is_deleted, organization_id,
+    instant_book, free_delivery, free_cancellation, no_hidden_fees, status, is_deleted, is_public, organization_id,
     organizations!inner(name, slug, status, logo_url, verified_at),
     branches!inner(name, city, state, suburb, postcode, service_suburbs, status, is_deleted),
     vehicle_images(storage_path, approved, sort_order),
@@ -923,7 +949,8 @@ export async function syncAllApprovedVehiclesToIndex(): Promise<{
       res.error.message.includes("suburb") ||
       res.error.message.includes("service_suburbs") ||
       res.error.message.includes("postcode") ||
-      res.error.message.includes("is_deleted"))
+      res.error.message.includes("is_deleted") ||
+      res.error.message.includes("is_public"))
   ) {
     res = (await supabase
       .from("vehicles")
@@ -943,11 +970,30 @@ export async function syncAllApprovedVehiclesToIndex(): Promise<{
     };
   }
 
-  const eligibleRows = ((res.data ?? []) as unknown as Array<
+  const allApprovedRows = (res.data ?? []) as unknown as Array<
     IndexableVehicleRow & {
+      is_public?: boolean | null;
       vehicle_images?: Array<{ storage_path: string; approved: boolean; sort_order: number }> | null;
     }
-  >).filter((row) => row.is_deleted !== true && row.branches?.is_deleted !== true);
+  >;
+  const allOrgIds = allApprovedRows.map((r) => r.organization_id).filter(Boolean);
+  const activeOrgIds = allOrgIds.length > 0 ? await getActiveSubscribedOrgIds(supabase, allOrgIds) : null;
+
+  const eligibleRows: typeof allApprovedRows = [];
+  const ineligibleIds: string[] = [];
+
+  for (const row of allApprovedRows) {
+    const isEligible =
+      row.is_deleted !== true &&
+      row.is_public !== false &&
+      row.branches?.is_deleted !== true &&
+      (!activeOrgIds || activeOrgIds.has(row.organization_id));
+    if (isEligible) {
+      eligibleRows.push(row);
+    } else {
+      ineligibleIds.push(row.id);
+    }
+  }
 
   let upserted = 0;
   for (const row of eligibleRows) {
@@ -961,12 +1007,20 @@ export async function syncAllApprovedVehiclesToIndex(): Promise<{
     }
   }
 
+  let evicted = 0;
+  for (const vehicleId of ineligibleIds) {
+    const delRes = await deleteVehicleDocument(vehicleId).catch(() => ({ error: undefined }));
+    if (!delRes?.error) {
+      evicted += 1;
+    }
+  }
+
   // Clean up dummy healthcheck doc if a previous run created it
   await deleteVehicleDocument("healthcheck").catch(() => {});
 
   return {
     upserted,
-    evicted: 0,
+    evicted,
     queueProcessed: queueResult.processed,
     errors,
   };

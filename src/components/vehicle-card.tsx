@@ -23,7 +23,7 @@ function formatAudWhole(rate: number): string {
   return `$${Math.round(rate)}`;
 }
 
-interface VehicleCardImageFrameProps {
+export interface VehicleCardImageFrameProps {
   src: string;
   alt: string;
   detailHref: string;
@@ -37,7 +37,7 @@ interface VehicleCardImageFrameProps {
 }
 
 /** Shared full-bleed white `aspect-[7/5]` image header across all VehicleCard variants. */
-function VehicleCardImageFrame({
+export function VehicleCardImageFrame({
   src,
   alt,
   detailHref,
@@ -63,7 +63,10 @@ function VehicleCardImageFrame({
   );
 
   return (
-    <div className={`relative aspect-[7/5] shrink-0 overflow-hidden bg-white ${containerClassName}`}>
+    <div
+      data-testid="vehicle-card-image-frame"
+      className={`relative aspect-[7/5] shrink-0 overflow-hidden bg-white ${containerClassName}`}
+    >
       {asLink ? (
         <Link href={detailHref} className="relative block w-full h-full z-10" aria-label={alt}>
           {imageNode}
@@ -329,7 +332,7 @@ export function VehicleCard({
         alt={displayTitle}
         detailHref={detailHref}
         priority={priority}
-        sizes="(max-width: 640px) 100vw, (max-width: 1024px) 50vw, (max-width: 1440px) 33vw, 25vw"
+        sizes="(max-width: 640px) 100vw, (max-width: 1024px) 50vw, (max-width: 1280px) 34vw, 26vw"
         containerClassName="w-full"
         vehicleId={vehicle.id}
         saved={saved}
