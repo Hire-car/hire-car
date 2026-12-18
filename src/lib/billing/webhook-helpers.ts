@@ -1,5 +1,6 @@
 import { getPlanFromStripePrice } from "@/lib/billing/stripe";
 import { invalidateVendorMetrics } from "@/lib/data/vendor";
+import { invalidateAdminVendorAndBillingCaches } from "@/lib/admin/vendor-identity";
 import type { PlanCode } from "@/lib/types";
 import type { createAdminClient } from "@/lib/supabase/admin";
 import type Stripe from "stripe";
@@ -179,25 +180,43 @@ export async function upsertSubscriptionRecord(
     }
 
     // 4. In-place upsert onConflict: "organization_id" preserving primary key and existing relations
-    const { error } = await supabase.from("subscriptions").upsert(
+    const basePayload = {
+      organization_id: input.organizationId,
+      plan_code: input.plan,
+      billing_interval: input.interval,
+      stripe_customer_id: input.stripeCustomerId,
+      stripe_subscription_id: input.stripeSubscriptionId,
+      status: input.status,
+      ...input.periodFields,
+      updated_at: new Date().toISOString(),
+    };
+
+    let { error } = await supabase.from("subscriptions").upsert(
       {
-        organization_id: input.organizationId,
-        plan_code: input.plan,
-        billing_interval: input.interval,
-        stripe_customer_id: input.stripeCustomerId,
-        stripe_subscription_id: input.stripeSubscriptionId,
-        status: input.status,
-        ...input.periodFields,
-        updated_at: new Date().toISOString(),
+        ...basePayload,
+        payment_source: "stripe",
       },
       { onConflict: "organization_id" },
     );
+
+    if (
+      error &&
+      (error.code === "42703" ||
+        error.code === "PGRST204" ||
+        error.message?.includes("payment_source"))
+    ) {
+      const legacyRes = await supabase
+        .from("subscriptions")
+        .upsert(basePayload, { onConflict: "organization_id" });
+      error = legacyRes.error;
+    }
 
     if (error) {
       throw new Error(`Failed to upsert subscription: ${error.message}`);
     }
 
     invalidateVendorMetrics(input.organizationId);
+    invalidateAdminVendorAndBillingCaches(input.organizationId);
   });
 }
 
@@ -216,6 +235,7 @@ export async function approveOrganizationIfEligible(
       .from("organizations")
       .update({ status: "approved", suspended_at: null, updated_at: new Date().toISOString() })
       .eq("id", organizationId);
+    invalidateAdminVendorAndBillingCaches(organizationId);
   }
 }
 

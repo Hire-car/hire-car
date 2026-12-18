@@ -1,12 +1,13 @@
 "use client";
 
 /* eslint-disable @typescript-eslint/no-unused-vars */
-import { useState, useMemo, useDeferredValue } from "react";
+import { useState, useMemo, useDeferredValue, useEffect, useTransition } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { DataTable, type DataTableColumn } from "@/components/data-table";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Search } from "lucide-react";
+import { Search, X } from "lucide-react";
 import { ActionButton } from "@/components/admin/action-button";
 import { formatAustralianDate, formatAustralianTime } from "@/lib/date-utils";
 
@@ -27,6 +28,7 @@ interface VendorRow {
 interface AdminVendorsTableProps {
   data: VendorRow[];
   statusFilter: string;
+  initialSearch?: string;
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   moderateVendor: (action: string, vendorId: string, reason: string) => Promise<any>;
   canManageListings?: boolean;
@@ -45,13 +47,50 @@ const statusBadgeVariant = (status: string) => {
 export function AdminVendorsTable({
   data,
   statusFilter,
+  initialSearch,
   moderateVendor,
   canManageListings = false,
 }: AdminVendorsTableProps) {
-  const [search, setSearch] = useState("");
+  const router = useRouter();
+  const [isPending, startTransition] = useTransition();
+  const isServerSearchEnabled = initialSearch !== undefined;
+  const [search, setSearch] = useState(initialSearch ?? "");
+  const [prevInitialSearch, setPrevInitialSearch] = useState(initialSearch);
+  if (initialSearch !== prevInitialSearch) {
+    setPrevInitialSearch(initialSearch);
+    setSearch(initialSearch ?? "");
+  }
   const deferredSearch = useDeferredValue(search);
 
+  const navigateWithQuery = (nextQuery: string) => {
+    if (!isServerSearchEnabled) return;
+    const trimmed = nextQuery.trim();
+    const sp = new URLSearchParams();
+    sp.set("status", statusFilter);
+    if (trimmed) {
+      sp.set("q", trimmed);
+    }
+    const targetUrl = `/admin/vendors?${sp.toString()}`;
+    startTransition(() => {
+      router.replace(targetUrl, { scroll: false });
+    });
+  };
+
+  useEffect(() => {
+    if (!isServerSearchEnabled) return;
+    if (search.trim() === (initialSearch ?? "").trim()) return;
+    const timer = setTimeout(() => {
+      navigateWithQuery(search);
+    }, 250);
+    return () => clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [search, statusFilter, initialSearch, isServerSearchEnabled]);
+
   const filteredData = useMemo(() => {
+    // When server-side search has already returned results for the current query, render them directly
+    if (isServerSearchEnabled && deferredSearch.trim() === (initialSearch ?? "").trim()) {
+      return data;
+    }
     if (!deferredSearch.trim()) return data;
     const q = deferredSearch.toLowerCase();
     return data.filter(
@@ -62,7 +101,7 @@ export function AdminVendorsTable({
         v.phone?.toLowerCase().includes(q) ||
         v.owner.toLowerCase().includes(q)
     );
-  }, [data, deferredSearch]);
+  }, [data, deferredSearch, initialSearch, isServerSearchEnabled]);
 
   const columns: DataTableColumn<Record<string, unknown>>[] = [
     {
@@ -193,16 +232,37 @@ export function AdminVendorsTable({
   return (
     <div className="space-y-4">
       {/* Filter control */}
-      <div className="relative max-w-sm">
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          navigateWithQuery(search);
+        }}
+        className="relative max-w-sm"
+      >
         <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
         <input
           type="text"
+          name="q"
           placeholder="Search vendors by name, ABN, email, or owner..."
           value={search}
           onChange={(e) => setSearch(e.target.value)}
-          className="w-full rounded-lg border border-border bg-background pl-10 pr-4 py-2 text-sm text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-primary/50"
+          aria-busy={isPending}
+          className="w-full rounded-lg border border-border bg-background pl-10 pr-9 py-2 text-sm text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-primary/50"
         />
-      </div>
+        {search && (
+          <button
+            type="button"
+            aria-label="Clear search"
+            onClick={() => {
+              setSearch("");
+              navigateWithQuery("");
+            }}
+            className="absolute right-2.5 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        )}
+      </form>
 
       {filteredData.length === 0 ? (
         <div className="rounded-3xl border border-slate-200/60 bg-white/50 p-12 text-center glass-panel">

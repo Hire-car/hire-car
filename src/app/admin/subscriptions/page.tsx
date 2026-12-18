@@ -1,6 +1,7 @@
 import { requireOwnerOrSuperAdmin } from "@/lib/security/auth";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { safeUnstableCache } from "@/lib/cache/safe-cache";
+import { resolveCanonicalVendorIdentity } from "@/lib/admin/vendor-identity";
 import {
   CreateVendorBranchModal,
   type PlanOption,
@@ -122,7 +123,7 @@ const getCachedSubscriptionsPageData = safeUnstableCache(
     };
   },
   ["admin-subscriptions-page-v1"],
-  { revalidate: 60, tags: ["admin-subscriptions", "subscriptions", "branches"] },
+  { revalidate: 60, tags: ["admin-subscriptions", "subscriptions", "branches", "admin-vendors", "vendors"] },
 );
 
 export default async function AdminSubscriptionsPage() {
@@ -149,12 +150,14 @@ export default async function AdminSubscriptionsPage() {
       orgSubs[0]?.plan_code ??
       null;
 
+    const identity = resolveCanonicalVendorIdentity(vendor);
+
     return {
       id: vendor.id,
-      name: vendor.name,
+      name: identity.vendorName,
       abn: vendor.abn,
       billing_email: vendor.billing_email ?? "",
-      status: vendor.status,
+      status: identity.vendorStatus === "unknown" ? vendor.status : identity.vendorStatus,
       branches: branches.map((b) => ({
         id: b.id,
         name: b.name,
