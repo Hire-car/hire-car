@@ -1,5 +1,5 @@
 import { cache } from "react";
-import { notFound } from "next/navigation";
+import { notFound, redirect } from "next/navigation";
 import Link from "next/link";
 
 import type { Metadata } from "next";
@@ -21,10 +21,23 @@ import { Card, CardContent } from "@/components/ui/card";
 import { EmptyState } from "@/components/empty-state";
 import { VendorProfileHeader } from "@/components/vendor-profile-header";
 import { VendorDigitalCard } from "@/components/vendor/vendor-digital-card";
+import { VendorFleetPagination } from "@/components/vendor/vendor-fleet-pagination";
 import { ReviewCarousel } from "@/components/reviews/review-carousel";
 import { getPublishedReviews, type PublicReviewItem } from "@/lib/data/reviews";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { getEffectiveVendorPlan } from "@/lib/billing/get-effective-plan";
+import {
+  VENDOR_FLEET_PAGE_SIZE,
+  buildVendorProfileCanonicalUrl,
+  buildVendorProfileHref,
+  buildVendorProfileTitle,
+  fetchEligibleVendorVehiclesPageFromDb,
+  parseVendorPageParam,
+  pickSupportedVendorSearchParams,
+  type RawVendorVehicleRow,
+  type VendorVehiclesPageResult,
+} from "@/lib/vendor/fleet-pagination";
+import { resolveVehicleImage, type VehicleImageRecord } from "@/lib/image-utils";
 import type { Vehicle } from "@/lib/types";
 import {
   buildOrganizationSchema,
@@ -35,8 +48,6 @@ import {
   buildCanonicalUrl,
 } from "@/lib/seo";
 import { safeUnstableCache } from "@/lib/cache/safe-cache";
-import { resolveVehicleImage } from "@/lib/image-utils";
-import type { VehicleImageRecord } from "@/lib/image-utils";
 
 // ── Types ──────────────────────────────────────────────────────────────────
 type Branch = {
@@ -104,49 +115,182 @@ const getCachedApprovedOrg = cache(async function getCachedApprovedOrg(slug: str
   return org ?? null;
 });
 
+type VendorPageSearchParams = { [key: string]: string | string[] | undefined };
+
+const getRequestEffectiveVendorPlan = cache(async function getRequestEffectiveVendorPlan(
+  organizationId: string,
+) {
+  const supabase = createAdminClient();
+  return getEffectiveVendorPlan({ organizationId, supabase });
+});
+
+const VENDOR_FLEET_SELECT_FULL = `
+  id, slug, title, make, model, year, seats, fuel, transmission, category,
+  price_per_day_aud, offer_price_aud, weekly_rate_aud, status, is_deleted, is_public, instant_book, no_hidden_fees,
+  organizations!inner(name, slug, status),
+  branches!inner(name, city, state, suburb, status, is_deleted),
+  vehicle_images(storage_path, approved, sort_order)
+`;
+
+const VENDOR_FLEET_SELECT_LEGACY = `
+  id, slug, title, make, model, year, seats, fuel, transmission, category,
+  price_per_day_aud, status, no_hidden_fees,
+  organizations!inner(name, slug, status),
+  branches!inner(name, city, state, status),
+  vehicle_images(storage_path, approved, sort_order)
+`;
+
+function mapStorefrontVehicleRows(rows: RawVendorVehicleRow[], supabaseUrl: string): Vehicle[] {
+  return rows
+    .filter((v) => {
+      const branch = v.branches as { status?: string; is_deleted?: boolean | null } | null;
+      const org = v.organizations as { status?: string } | null;
+      return (
+        v.is_deleted !== true &&
+        v.is_public !== false &&
+        branch?.is_deleted !== true &&
+        (org?.status === undefined || org.status === "approved") &&
+        (branch?.status === undefined || branch.status === "approved")
+      );
+    })
+    .map((v) => {
+      const org = v.organizations as { name: string; slug: string };
+      const branch = v.branches as { name: string; city: string; state: string; suburb?: string | null };
+      const imgs = (v.vehicle_images as VehicleImageRecord[] | null | undefined) ?? [];
+      return {
+        id: v.id,
+        slug: v.slug,
+        title: v.title,
+        make: v.make,
+        model: v.model,
+        year: v.year,
+        seats: v.seats,
+        fuel: v.fuel,
+        transmission: v.transmission,
+        category: v.category,
+        pricePerDayAud: v.price_per_day_aud,
+        offerPriceAud: v.offer_price_aud ?? null,
+        weeklyRateAud: v.weekly_rate_aud ?? null,
+        instantBook: Boolean(v.instant_book),
+        city: branch.city,
+        state: branch.state,
+        suburb: branch.suburb ?? null,
+        imageUrl: resolveVehicleImage(supabaseUrl, imgs, v.category),
+        vendorName: org.name,
+        vendorSlug: org.slug,
+        branchName: branch.name,
+        verified: true,
+        noHiddenFees: v.no_hidden_fees === true,
+        imageCount: imgs.length || 1,
+      };
+    });
+}
+
+const getVendorVehiclesPage = cache(async function getVendorVehiclesPage(
+  organizationId: string,
+  page: number,
+): Promise<VendorVehiclesPageResult> {
+  // Policy 1 & 2: Live-check subscription status BEFORE touching the 1-hour vehicle cache
+  // so expired or canceled vendors are hidden immediately with zero stale cache retention.
+  const effectivePlan = await getRequestEffectiveVendorPlan(organizationId);
+  if (effectivePlan.requiresPayment || !effectivePlan.planCode) {
+    return {
+      vehicles: [],
+      totalCount: 0,
+      page,
+      pageSize: VENDOR_FLEET_PAGE_SIZE,
+      totalPages: 0,
+      isOutOfRange: page > 1,
+    };
+  }
+
+  const cachedFetch = safeUnstableCache(
+    async (orgId: string, pageNum: number, pageSize: number) =>
+      fetchEligibleVendorVehiclesPageFromDb({
+        organizationId: orgId,
+        page: pageNum,
+        pageSize,
+        selectFull: VENDOR_FLEET_SELECT_FULL,
+        selectLegacy: VENDOR_FLEET_SELECT_LEGACY,
+        mapRows: mapStorefrontVehicleRows,
+      }),
+    ["vendor-storefront-fleet-page-v2", organizationId],
+    {
+      revalidate: 3600,
+      tags: ["vehicles", "public", "vendors", `vendor-${organizationId}`],
+    },
+  );
+
+  return cachedFetch(organizationId, page, VENDOR_FLEET_PAGE_SIZE);
+});
+
 export async function generateMetadata({
   params,
+  searchParams,
 }: {
   params: Promise<{ slug: string }>;
+  searchParams?: Promise<VendorPageSearchParams>;
 }): Promise<Metadata> {
-  const { slug } = await params;
-  const data = await getCachedApprovedOrg(slug);
+  const [{ slug }, resolvedSearchParams] = await Promise.all([
+    params,
+    searchParams ?? Promise.resolve({} as VendorPageSearchParams),
+  ]);
 
-  if (!data) return {};
+  const parsedPage = parseVendorPageParam(resolvedSearchParams?.page);
+  if (parsedPage.status === "invalid") {
+    notFound();
+  }
+
+  const data = await getCachedApprovedOrg(slug);
+  if (!data) {
+    notFound();
+  }
+
+  const page = parsedPage.page;
+  if (page > 1) {
+    const fleetPage = await getVendorVehiclesPage(data.id, page);
+    if (fleetPage.isOutOfRange) {
+      notFound();
+    }
+  }
+
   const branches = (data.branches as unknown as Branch[]) ?? [];
   const firstApprovedBranch = branches.find((branch) => branch.status === "approved");
   const location = firstApprovedBranch
     ? ` in ${firstApprovedBranch.city}, ${firstApprovedBranch.state}`
     : "";
 
-  const canonicalUrl = buildCanonicalUrl(`/vendors/${data.slug || slug}`);
+  const canonicalSlug = data.slug || slug;
+  const canonicalUrl = buildVendorProfileCanonicalUrl(canonicalSlug, page);
+  const title = buildVendorProfileTitle(data.name, location, page);
+  const description =
+    page > 1
+      ? `Verified car rental operator${location}. Browse page ${page} of their fleet on Hire Car Marketplace.`
+      : `Verified car rental operator${location}. Browse their fleet on Hire Car Marketplace.`;
 
   return {
-    title: `${data.name} - Car Rental${location}`,
-    description: `Verified car rental operator${location}. Browse their fleet on Hire Car Marketplace.`,
+    title,
+    description,
     robots: getPublicPageRobots({ isPublished: true, isEligible: true }),
     alternates: { canonical: canonicalUrl },
     openGraph: {
-      title: `${data.name} - Car Rental${location}`,
-      description: `Verified car rental operator${location}. Browse their fleet on Hire Car Marketplace.`,
+      title,
+      description,
       url: canonicalUrl,
     },
   };
 }
 
 // ── Data fetching ──────────────────────────────────────────────────────────
-async function getVendorAndFleet(slug: string): Promise<{ vendor: VendorData; fleet: Vehicle[] } | null> {
-  const org = await getCachedApprovedOrg(slug);
-  if (!org) return null;
-
-  const supabase = createAdminClient();
-
-  // Fetch published reviews and storefront fleet in parallel (fleet enforces active subscription visibility)
-  const [publishedReviewsSummary, fleet] = await Promise.all([
+async function getVendorAndFleetPage(
+  org: NonNullable<Awaited<ReturnType<typeof getCachedApprovedOrg>>>,
+  page: number,
+): Promise<{ vendor: VendorData; fleetPage: VendorVehiclesPageResult }> {
+  // Fetch published reviews and the requested storefront fleet page in parallel
+  const [publishedReviewsSummary, fleetPage] = await Promise.all([
     getPublishedReviews({ organizationId: org.id, limit: 24 }),
-    getVendorVehicles(org.id),
+    getVendorVehiclesPage(org.id, page),
   ]);
-  const vehicleCount = fleet.length;
 
   const reviewCount = publishedReviewsSummary.count;
   const averageRating = publishedReviewsSummary.averageRating;
@@ -172,134 +316,60 @@ async function getVendorAndFleet(slug: string): Promise<{ vendor: VendorData; fl
       logoUrl: (orgExtra.logo_url as string | null) ?? null,
       description: (orgExtra.bio as string | null) ?? null,
       about_business: (orgExtra.about_business as string | null) ?? null,
-      vendor_faqs: Array.isArray(orgExtra.vendor_faqs) ? (orgExtra.vendor_faqs as { question: string; answer: string }[]) : [],
+      vendor_faqs: Array.isArray(orgExtra.vendor_faqs)
+        ? (orgExtra.vendor_faqs as { question: string; answer: string }[])
+        : [],
       phone: org.phone ?? null,
       email: org.billing_email ?? null,
       website: org.website ?? null,
       created_at: org.created_at,
       branches,
-      vehicleCount: vehicleCount ?? 0,
+      vehicleCount: fleetPage.totalCount,
       averageRating,
       reviewCount,
       reviews: publishedReviewsSummary.reviews,
     },
-    fleet,
+    fleetPage,
   };
 }
-
-const getVendorVehicles = safeUnstableCache(
-  async function getVendorVehicles(organizationId: string): Promise<Vehicle[]> {
-    const supabase = createAdminClient();
-    // Policy 1 & 2: Hide vehicles on vendor storefront immediately when subscription is expired/canceled
-    const effectivePlan = await getEffectiveVendorPlan({ organizationId, supabase });
-    if (effectivePlan.requiresPayment || !effectivePlan.planCode) {
-      return [];
-    }
-    const selectFull = `
-      id, slug, title, make, model, year, seats, fuel, transmission, category,
-      price_per_day_aud, offer_price_aud, weekly_rate_aud, status, is_deleted, is_public, instant_book, no_hidden_fees,
-      organizations!inner(name, slug, status),
-      branches!inner(name, city, state, suburb, status, is_deleted),
-      vehicle_images(storage_path, approved, sort_order)
-    `;
-    const selectLegacy = `
-      id, slug, title, make, model, year, seats, fuel, transmission, category,
-      price_per_day_aud, status, no_hidden_fees,
-      organizations!inner(name, slug, status),
-      branches!inner(name, city, state, status),
-      vehicle_images(storage_path, approved, sort_order)
-    `;
-
-    let { data, error } = await supabase
-      .from("vehicles")
-      .select(selectFull)
-      .eq("organization_id", organizationId)
-      .eq("status", "approved")
-      .eq("organizations.status", "approved")
-      .eq("branches.status", "approved")
-      .order("price_per_day_aud", { ascending: true })
-      .limit(100);
-
-    if (
-      error &&
-      (error.code === "42703" ||
-        error.code === "PGRST204" ||
-        error.message.includes("suburb") ||
-        error.message.includes("is_deleted") ||
-        error.message.includes("is_public"))
-    ) {
-      const fallback = await supabase
-        .from("vehicles")
-        .select(selectLegacy)
-        .eq("organization_id", organizationId)
-        .eq("status", "approved")
-        .eq("organizations.status", "approved")
-        .eq("branches.status", "approved")
-        .order("price_per_day_aud", { ascending: true })
-        .limit(100);
-      data = fallback.data as typeof data;
-      error = fallback.error;
-    }
-
-    if (error || !data) return [];
-
-    const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL || "";
-
-    return data
-      .filter((v) => {
-        const vDeleted = (v as { is_deleted?: boolean | null }).is_deleted === true;
-        const vHidden = (v as { is_public?: boolean | null }).is_public === false;
-        const bDeleted = (v.branches as unknown as { is_deleted?: boolean | null } | null)?.is_deleted === true;
-        return !vDeleted && !vHidden && !bDeleted;
-      })
-      .map((v) => {
-        const org = v.organizations as unknown as { name: string; slug: string };
-        const branch = v.branches as unknown as { name: string; city: string; state: string; suburb?: string | null };
-        const imgs = (v.vehicle_images as unknown as VehicleImageRecord[]) ?? [];
-        return {
-          id: v.id,
-          slug: v.slug,
-          title: v.title,
-          make: v.make,
-          model: v.model,
-          year: v.year,
-          seats: v.seats,
-          fuel: v.fuel,
-          transmission: v.transmission,
-          category: v.category,
-          pricePerDayAud: v.price_per_day_aud,
-          offerPriceAud: (v as { offer_price_aud?: number | null }).offer_price_aud ?? null,
-          weeklyRateAud: (v as { weekly_rate_aud?: number | null }).weekly_rate_aud ?? null,
-          instantBook: Boolean((v as { instant_book?: boolean | null }).instant_book),
-          city: branch.city,
-          state: branch.state,
-          suburb: branch.suburb ?? null,
-          imageUrl: resolveVehicleImage(supabaseUrl, imgs, v.category),
-          vendorName: org.name,
-          vendorSlug: org.slug,
-          branchName: branch.name,
-          verified: true,
-          noHiddenFees: (v as { no_hidden_fees?: boolean | null }).no_hidden_fees === true,
-          imageCount: imgs.length || 1,
-        };
-      });
-  },
-  ["vendor-storefront-fleet-v1"],
-  { revalidate: 3600, tags: ["vehicles", "public", "vendors"] },
-);
 
 // ── Page ──────────────────────────────────────────────────────────────────
 export default async function VendorPage({
   params,
+  searchParams,
 }: {
   params: Promise<{ slug: string }>;
+  searchParams?: Promise<VendorPageSearchParams>;
 }) {
-  const { slug } = await params;
-  const result = await getVendorAndFleet(slug);
+  const [{ slug }, resolvedSearchParams] = await Promise.all([
+    params,
+    searchParams ?? Promise.resolve({} as VendorPageSearchParams),
+  ]);
 
-  if (!result) notFound();
+  const parsedPage = parseVendorPageParam(resolvedSearchParams?.page);
+  if (parsedPage.status === "invalid") {
+    notFound();
+  }
 
-  const { vendor, fleet } = result;
+  const org = await getCachedApprovedOrg(slug);
+  if (!org) {
+    notFound();
+  }
+
+  const supportedExtraParams = pickSupportedVendorSearchParams(resolvedSearchParams);
+
+  // Eliminate duplicate `?page=1` URLs while preserving any supported query parameters
+  if (parsedPage.status === "redirect_to_base") {
+    redirect(buildVendorProfileHref(org.slug || slug, 1, supportedExtraParams));
+  }
+
+  const { vendor, fleetPage } = await getVendorAndFleetPage(org, parsedPage.page);
+
+  if (fleetPage.isOutOfRange) {
+    notFound();
+  }
+
+  const fleet: Vehicle[] = fleetPage.vehicles;
 
   const memberSince = new Date(vendor.created_at).getFullYear();
 
@@ -439,11 +509,20 @@ export default async function VendorPage({
                   actionHref="/search"
                 />
               ) : (
-                <div className="grid gap-6 grid-cols-1 sm:grid-cols-2">
-                  {fleet.map((vehicle, i) => (
-                    <VehicleCard key={vehicle.id} vehicle={vehicle} priority={i < 3} />
-                  ))}
-                </div>
+                <>
+                  <div className="grid gap-6 grid-cols-1 sm:grid-cols-2">
+                    {fleet.map((vehicle, i) => (
+                      <VehicleCard key={vehicle.id} vehicle={vehicle} priority={i < 3} />
+                    ))}
+                  </div>
+                  <VendorFleetPagination
+                    vendorSlug={vendor.slug}
+                    currentPage={fleetPage.page}
+                    totalCount={fleetPage.totalCount}
+                    pageSize={fleetPage.pageSize}
+                    extraSearchParams={supportedExtraParams}
+                  />
+                </>
               )}
             </section>
 
